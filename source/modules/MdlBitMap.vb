@@ -4,51 +4,57 @@
 Module MdlBitMap
 
 
+    Private BmGridCache As ClsDirectBitmap = Nothing
+    Private StrGridCacheKey As String = ""
+
     ''' <summary>
-    ''' Combines two images into one. Always centers the images on each other, if different size. (For instance: grid + actual graphic)
+    ''' Draws an image on top of another one. Transparent pixels, and pixels outside of the destination, are not drawn.
     ''' </summary>
-    ''' <param name="BitMapBack">ClsDirectBitmap background</param>
-    ''' <param name="BitMapFront">ClsDirectBitmap on top</param>
-    ''' <returns>ClsDirectBitmap</returns>
-    Public Function CombineImages(ByVal BitMapBack As ClsDirectBitmap, ByVal BitMapFront As ClsDirectBitmap) As ClsDirectBitmap
+    ''' <param name="BmDestination">Image which will be changed</param>
+    ''' <param name="BmSource">Image to draw</param>
+    ''' <param name="IntX">Position of the left side in the destination</param>
+    ''' <param name="IntY">Position of the top in the destination</param>
+    Public Sub DrawOnto(BmDestination As ClsDirectBitmap, BmSource As ClsDirectBitmap, IntX As Integer, IntY As Integer)
 
-        ' Declared here (not inside Try) so the Catch block can dispose it if it was constructed
-        ' before a later failure - ClsDirectBitmap pins a GCHandle with no finalizer, so a leaked
-        ' instance holds pinned memory for the life of the process.
-        Dim BmpOutput As ClsDirectBitmap = Nothing
+        Dim ArrSource As Integer() = BmSource.Bits
+        Dim ArrDestination As Integer() = BmDestination.Bits
 
-        Try
+        Dim IntFirstX As Integer = Math.Max(0, -IntX)
+        Dim IntLastX As Integer = Math.Min(BmSource.Width, BmDestination.Width - IntX) - 1
+        Dim IntFirstY As Integer = Math.Max(0, -IntY)
+        Dim IntLastY As Integer = Math.Min(BmSource.Height, BmDestination.Height - IntY) - 1
 
-        Dim ImgBack As Image = BitMapBack.Bitmap
-        Dim ImgFront As Image = BitMapFront.Bitmap
+        For IntRow As Integer = IntFirstY To IntLastY
 
-        Dim IntMaxWidth As Integer = Math.Max(ImgBack.Width, ImgFront.Width)
-        Dim IntMaxHeight As Integer = Math.Max(ImgBack.Height, ImgFront.Height)
+            Dim IntSource As Integer = IntRow * BmSource.Width
+            Dim IntDestination As Integer = (IntRow + IntY) * BmDestination.Width + IntX
 
-        MdlZTStudio.Trace("MdlBitMap", "CombineImages", "Background w1 = " & ImgBack.Width & ", h1 = " & ImgBack.Height & " | Front w2 = " & ImgFront.Width & ", " & ImgFront.Height)
+            For IntColumn As Integer = IntFirstX To IntLastX
+                If ArrSource(IntSource + IntColumn) <> 0 Then
+                    ArrDestination(IntDestination + IntColumn) = ArrSource(IntSource + IntColumn)
+                End If
+            Next
 
-        BmpOutput = New ClsDirectBitmap(IntMaxWidth, IntMaxHeight)
+        Next
 
-        Using ObjGraphic As Graphics = Graphics.FromImage(BmpOutput.Bitmap)
+    End Sub
 
-            ObjGraphic.InterpolationMode = Drawing2D.InterpolationMode.NearestNeighbor ' Prevent softening
+    ''' <summary>
+    ''' Returns the grid. It is only drawn again if the size or the color changed.
+    ''' </summary>
+    ''' <param name="IntFootPrintX">Sets the amount of squares (X)</param>
+    ''' <param name="IntFootPrintY">Sets the amount of squares (Y)</param>
+    ''' <returns>ClsDirectBitmap. Do not change or dispose it.</returns>
+    Function GetGrid(IntFootPrintX As Integer, IntFootPrintY As Integer) As ClsDirectBitmap
 
-            ObjGraphic.DrawImage(ImgBack, CInt((IntMaxWidth - ImgBack.Width) / 2), CInt((IntMaxHeight - ImgBack.Height) / 2), ImgBack.Width, ImgBack.Height)
+        Dim StrKey As String = IntFootPrintX & "x" & IntFootPrintY & "/" & Cfg_Grid_ForeGroundColor.ToArgb()
 
-            ObjGraphic.DrawImage(ImgFront, CInt((IntMaxWidth - ImgFront.Width) / 2), CInt((IntMaxHeight - ImgFront.Height) / 2), ImgFront.Width, ImgFront.Height)
+        If StrKey <> StrGridCacheKey Then
+            BmGridCache = DrawGridFootPrintXY(IntFootPrintX, IntFootPrintY)
+            StrGridCacheKey = StrKey
+        End If
 
-        End Using
-
-        Return BmpOutput
-
-        Catch ex As Exception
-            ' BmpOutput may have been constructed above before the failure; dispose it rather than
-            ' leaking it (see the comment on its declaration).
-            If IsNothing(BmpOutput) = False Then
-                BmpOutput.Dispose()
-            End If
-            MdlZTStudio.UnhandledError("MdlBitMap", "CombineImages", ex, True)
-        End Try
+        Return BmGridCache
 
     End Function
 
@@ -142,7 +148,7 @@ Module MdlBitMap
         ' Todo: replace SetPixel()?
 
         If IsNothing(BmInput) = True Then
-            BmInput = MdlSettings.BMEmpty
+            BmInput = New ClsDirectBitmap(Cfg_Grid_NumPixels * 2, Cfg_Grid_NumPixels * 2)
         End If
 
         Dim IntX As Integer
@@ -182,89 +188,78 @@ Module MdlBitMap
 
 
     ''' <summary>
-    ''' Returns a cropped version of the given bitmap
+    ''' Returns the smallest rectangle which contains all pixels that are not fully transparent
     ''' </summary>
-    ''' <param name="BmInput">Bitmap image</param>
-    ''' <param name="RectCropArea">Rectangle used to crop the bitmap</param>
-    ''' <returns>Bitmap</returns>
-    Function GetCroppedVersion(BmInput As ClsDirectBitmap, RectCropArea As Rectangle) As Bitmap
-
-        Return BmInput.Bitmap.Clone(RectCropArea, BmInput.Bitmap.PixelFormat)
-
+    ''' <param name="BmInput">ClsDirectBitmap image</param>
+    ''' <returns>Rectangle. Empty if there are no such pixels.</returns>
+    Function GetVisibleRectangle(BmInput As ClsDirectBitmap) As Rectangle
+        Return GetRectangleOfDifferences(BmInput.Bits, BmInput.Width, BmInput.Height, 0)
     End Function
 
     ''' <summary>
-    ''' Returns the defining rectangle for this bitmap.
-    ''' This means the rectangle which contains all colored (non-transparent) pixels
+    ''' Returns the smallest rectangle which contains all pixels with a color index other than 0
     ''' </summary>
-    ''' <param name="BmInput">ClsDirectBitmap image</param>
-    ''' <returns>Rectangle - dimensions of relevant part</returns>
-    Function GetDefiningRectangle(BmInput As ClsDirectBitmap) As Rectangle
-
-        Try
-
-        ' This new method using LockBits is much faster than a previous version where GetPixel() was used.
-        ' This is a big performance boost when loading 512x512 (canvas size) images.
-        ' For now, the old function still exists to make sure regressions can be detected.
-
-        ' Find most top/left
-        ' Find most bottom/right
-
-        Dim ObjCoordTopLeft As New Point(BmInput.Width, BmInput.Height)
-        Dim ObjCoordBottomRight As New Point(0, 0)
-        Dim ObjCurrentTransparentColor As System.Drawing.Color = BmInput.GetPixel(0, 0)
-
-        Dim IntX As Integer = 0
-        Dim IntY As Integer = 0
-
-        For IntY = 0 To (BmInput.Height - 1)
-
-            For IntX = 0 To (BmInput.Width - 1)
-
-                Dim ObjColor As System.Drawing.Color = BmInput.GetPixel(IntX, IntY)
-
-                ' Non-transparent
-                If ObjColor.A = 255 And
-                        ObjColor.B <> ObjCurrentTransparentColor.B And
-                        ObjColor.G <> ObjCurrentTransparentColor.G And
-                         ObjColor.R <> ObjCurrentTransparentColor.R Then
-
-                    ' Detected a non-transparent color
-                    If IntX < ObjCoordTopLeft.X Then ObjCoordTopLeft.X = IntX ' Topleft: move to left
-                    If IntY < ObjCoordTopLeft.Y Then ObjCoordTopLeft.Y = IntY ' Topleft: move to top
-
-                    If IntY > ObjCoordBottomRight.Y Then ObjCoordBottomRight.Y = IntY ' Bottomright: move to bottom 
-                    If IntX > ObjCoordBottomRight.X Then ObjCoordBottomRight.X = IntX ' Bottomright: move to right
-
-
-                End If
-
-
-            Next IntX
-
-        Next IntY
-
-        ' The width/height are +1.
-        ObjCoordBottomRight.X += 1
-        ObjCoordBottomRight.Y += 1
-
-        ' 20170512
-        ' HENDRIX found out that completely transparent frames can cause issues.
-        ' This is a simple fix: it seems that a 1x1 frame is valid in ZT1, even if it's transparent.
-        If ObjCoordTopLeft.X = BmInput.Width And ObjCoordTopLeft.Y = BmInput.Height Then
-            ObjCoordTopLeft = New Point(0, 0)
-            ObjCoordBottomRight = New Point(1, 1)
-        End If
-
-        Return New Rectangle(ObjCoordTopLeft.X, ObjCoordTopLeft.Y, ObjCoordBottomRight.X - ObjCoordTopLeft.X, ObjCoordBottomRight.Y - ObjCoordTopLeft.Y)
-
-        Catch ex As Exception
-            MdlZTStudio.UnhandledError("MdlBitMap", "GetDefiningRectangle", ex, True)
-        End Try
-
+    Function GetVisibleRectangle(ArrPixels As Byte(), IntWidth As Integer, IntHeight As Integer) As Rectangle
+        Return GetRectangleOfDifferences(ArrPixels, IntWidth, IntHeight, CByte(0))
     End Function
 
+    ''' <summary>
+    ''' Returns the defining rectangle for an image without transparency.
+    ''' This means the rectangle which contains all pixels with a color that differs from the top left pixel.
+    ''' </summary>
+    ''' <param name="BmInput">ClsDirectBitmap image</param>
+    ''' <returns>Rectangle. Empty if all pixels have the same color.</returns>
+    Function GetDefiningRectangle(BmInput As ClsDirectBitmap) As Rectangle
+        Return GetRectangleOfDifferences(BmInput.Bits, BmInput.Width, BmInput.Height, BmInput.Bits(0))
+    End Function
 
+    ''' <summary>
+    ''' Returns the smallest rectangle which contains all values that differ from the given value.
+    ''' Searches from each side, so pixels in the middle are mostly skipped.
+    ''' </summary>
+    Private Function GetRectangleOfDifferences(Of T As IEquatable(Of T))(ArrPixels As T(), IntWidth As Integer, IntHeight As Integer, ObjIgnoredValue As T) As Rectangle
 
+        Dim IntFirst As Integer = 0
+        While IntFirst < ArrPixels.Length AndAlso ArrPixels(IntFirst).Equals(ObjIgnoredValue) = True
+            IntFirst += 1
+        End While
+
+        If IntFirst = ArrPixels.Length Then
+            Return Rectangle.Empty
+        End If
+
+        Dim IntLast As Integer = ArrPixels.Length - 1
+        While ArrPixels(IntLast).Equals(ObjIgnoredValue) = True
+            IntLast -= 1
+        End While
+
+        Dim IntTop As Integer = IntFirst \ IntWidth
+        Dim IntBottom As Integer = IntLast \ IntWidth
+        Dim IntLeft As Integer = IntWidth
+        Dim IntRight As Integer = -1
+
+        For IntRow As Integer = IntTop To IntBottom
+
+            Dim IntRowStart As Integer = IntRow * IntWidth
+
+            For IntX As Integer = 0 To IntLeft - 1
+                If ArrPixels(IntRowStart + IntX).Equals(ObjIgnoredValue) = False Then
+                    IntLeft = IntX
+                    Exit For
+                End If
+            Next
+
+            For IntX As Integer = IntWidth - 1 To IntRight + 1 Step -1
+                If ArrPixels(IntRowStart + IntX).Equals(ObjIgnoredValue) = False Then
+                    IntRight = IntX
+                    Exit For
+                End If
+            Next
+
+        Next
+
+        Return New Rectangle(IntLeft, IntTop, IntRight - IntLeft + 1, IntBottom - IntTop + 1)
+
+    End Function
 
 End Module

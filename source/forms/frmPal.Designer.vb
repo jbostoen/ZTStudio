@@ -27,6 +27,7 @@ Partial Class FrmPal
         Me.DgvPal = New System.Windows.Forms.DataGridView()
         Me.ColColor = New System.Windows.Forms.DataGridViewTextBoxColumn()
         Me.BtnUseInMainPal = New System.Windows.Forms.Button()
+        Me.BtnRestore = New System.Windows.Forms.Button()
         Me.sBar.SuspendLayout()
         CType(Me.DgvPal, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.SuspendLayout()
@@ -79,6 +80,16 @@ Partial Class FrmPal
     "ed)"
         Me.BtnUseInMainPal.UseVisualStyleBackColor = True
         '
+        'BtnRestore
+        '
+        Me.BtnRestore.Dock = System.Windows.Forms.DockStyle.Bottom
+        Me.BtnRestore.Location = New System.Drawing.Point(0, 232)
+        Me.BtnRestore.Name = "BtnRestore"
+        Me.BtnRestore.Size = New System.Drawing.Size(264, 28)
+        Me.BtnRestore.TabIndex = 23
+        Me.BtnRestore.Text = "Restore the original colors"
+        Me.BtnRestore.UseVisualStyleBackColor = True
+        '
         'FrmPal
         '
         Me.AutoScaleDimensions = New System.Drawing.SizeF(6.0!, 13.0!)
@@ -86,6 +97,7 @@ Partial Class FrmPal
         Me.ClientSize = New System.Drawing.Size(264, 282)
         Me.Controls.Add(Me.DgvPal)
         Me.Controls.Add(Me.BtnUseInMainPal)
+        Me.Controls.Add(Me.BtnRestore)
         Me.Controls.Add(Me.sBar)
         Me.Font = New System.Drawing.Font("Segoe UI", 8.25!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(0, Byte))
         Me.FormBorderStyle = System.Windows.Forms.FormBorderStyle.SizableToolWindow
@@ -104,5 +116,6 @@ Partial Class FrmPal
     Friend WithEvents SsFileName As System.Windows.Forms.ToolStripStatusLabel
     Friend WithEvents DgvPal As System.Windows.Forms.DataGridView
     Friend WithEvents BtnUseInMainPal As System.Windows.Forms.Button
+    Friend WithEvents BtnRestore As System.Windows.Forms.Button
     Friend WithEvents ColColor As DataGridViewTextBoxColumn
 End Class

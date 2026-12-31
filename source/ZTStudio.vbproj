@@ -70,6 +70,8 @@
   <ItemGroup>
     <Reference Include="System" />
     <Reference Include="System.Data" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Deployment" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Windows.Forms" />
@@ -94,6 +96,8 @@
   <ItemGroup>
     <Compile Include="ApplicationEvents.vb" />
     <Compile Include="cls\ClsAniFile.vb" />
+    <Compile Include="cls\ClsBatchResult.vb" />
+    <Compile Include="cls\ClsPngSet.vb" />
     <Compile Include="cls\ClsDirectBitmap.vb" />
     <Compile Include="cls\ClsDrawingInstr.vb" />
     <Compile Include="cls\ClsFrame.vb" />
@@ -103,6 +107,12 @@
     <Compile Include="modules\MdlBatch.vb" />
     <Compile Include="modules\MdlBitMap.vb" />
     <Compile Include="modules\MdlColorPalette.vb" />
+    <Compile Include="modules\MdlCommandLine.vb" />
+    <Compile Include="modules\MdlCompare.vb" />
+    <Compile Include="modules\MdlFormat.vb" />
+    <Compile Include="modules\MdlPng.vb" />
+    <Compile Include="modules\MdlValidate.vb" />
+    <Compile Include="modules\MdlZtd.vb" />
     <Compile Include="modules\MdlConfig.vb" />
     <Compile Include="modules\MdlTasks.vb" />
     <Compile Include="cls\ClsPalette.vb" />
@@ -119,6 +129,25 @@
       <DependentUpon>FrmBatchOffsetting.vb</DependentUpon>
     </Compile>
     <Compile Include="forms\FrmBatchOffsetting.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="forms\FrmCompare.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="forms\FrmError.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="forms\FrmMain.Tools.vb">
+      <DependentUpon>FrmMain.vb</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="forms\FrmRecolor.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="forms\FrmReport.vb">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="forms\FrmViews.vb">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="forms\FrmMain.vb">

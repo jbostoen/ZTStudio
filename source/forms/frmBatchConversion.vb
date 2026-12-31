@@ -26,36 +26,38 @@ Public Class FrmBatchConversion
 
         ObjCancellationTokenSource = New CancellationTokenSource()
         Dim ObjToken As CancellationToken = ObjCancellationTokenSource.Token
+        Dim ObjProgress As New Progress(Of Integer)(Sub(i) PBBatchProgress.Value = i)
+        Dim ObjResult As ClsBatchResult = Nothing
 
         Try
             If RbPNG_to_ZT1.Checked = True Then
 
                 ' Convert entire folder containing PNG-files to ZT1-graphics
-                Await MdlTasks.ConvertFolderPNGToZT1(Cfg_Path_Root, PBBatchProgress, ObjToken)
+                ObjResult = Await MdlTasks.ConvertFolderPNGToZT1(Cfg_Path_Root, ObjProgress, ObjToken)
 
             Else
 
                 ' Convert entire folder containing ZT1-graphics to PNG-files
-                Await MdlTasks.ConvertFolderZT1ToPNG(Cfg_Path_Root, PBBatchProgress, ObjToken)
+                ObjResult = Await MdlTasks.ConvertFolderZT1ToPNG(Cfg_Path_Root, ObjProgress, ObjToken)
 
             End If
+        Catch ex As Exception
+            MdlZTStudio.UnhandledError(Me.GetType().FullName, "BtnConvert_Click", ex, False)
         Finally
             ObjCancellationTokenSource.Dispose()
             ObjCancellationTokenSource = Nothing
+
+            BtnConvert.Enabled = True
+            gbType.Enabled = True
+            BtnSettings.Enabled = True
+            BtnCancel.Enabled = False
         End Try
 
         ' After batch conversion, clean up of files may have happend; or new files created
         MdlZTStudioUI.UpdateExplorerPane()
 
-        BtnConvert.Enabled = True
-        gbType.Enabled = True
-        BtnSettings.Enabled = True
-        BtnCancel.Enabled = False
-
-        If ObjToken.IsCancellationRequested = True Then
-            ZTStudio.InfoBox(Me.GetType().FullName, "Click", "Batch conversion cancelled.")
-        Else
-            ZTStudio.InfoBox(Me.GetType().FullName, "Click", "Batch conversion finished successfully.")
+        If IsNothing(ObjResult) = False Then
+            FrmReport.ShowResult(Me, ObjResult)
         End If
 
     End Sub
@@ -100,13 +102,12 @@ Public Class FrmBatchConversion
 
     Private Sub FrmBatchConversion_FormClosing(sender As Object, e As FormClosingEventArgs) Handles Me.FormClosing
 
-        ' Request cancellation of a batch conversion that may still be running in the background,
-        ' so it does not keep trying to marshal progress updates onto controls that are about to be disposed.
+        ' The batch conversion runs in the background. Cancel it, and wait until it has stopped.
         If IsNothing(ObjCancellationTokenSource) = False Then
             ObjCancellationTokenSource.Cancel()
+            BtnCancel.Enabled = False
+            e.Cancel = True
         End If
-
-        Me.Dispose()
 
     End Sub
 End Class

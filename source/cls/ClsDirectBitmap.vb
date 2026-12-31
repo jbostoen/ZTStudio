@@ -107,6 +107,7 @@ Public Class ClsDirectBitmap
         Me.Bits = New Int32(((IntWidth * IntHeight)) - 1) {}
         Me.BitsHandle = GCHandle.Alloc(Me.Bits, GCHandleType.Pinned)
         Me.Bitmap = New Bitmap(IntWidth, IntHeight, (IntWidth * 4), PixelFormat.Format32bppPArgb, Me.BitsHandle.AddrOfPinnedObject)
+        Me.KeepAlive()
 
     End Sub
 
@@ -123,6 +124,7 @@ Public Class ClsDirectBitmap
         Me.Bits = New Int32(((ObjBitMap.Width * ObjBitMap.Height)) - 1) {}
         Me.BitsHandle = GCHandle.Alloc(Me.Bits, GCHandleType.Pinned)
         Me.Bitmap = New Bitmap(ObjBitMap.Width, ObjBitMap.Height, (ObjBitMap.Width * 4), PixelFormat.Format32bppPArgb, Me.BitsHandle.AddrOfPinnedObject)
+        Me.KeepAlive()
 
         ' Bulk-copy pixels via LockBits instead of GetPixel()/SetPixel() per pixel.
         ' GetPixel() re-validates/re-locks the whole bitmap on every single call, which used to make
@@ -191,6 +193,13 @@ Public Class ClsDirectBitmap
     End Function
 
     ''' <summary>
+    ''' The Bitmap uses the memory of this object. If only the Bitmap is still in use (e.g. in a PictureBox), this object should not be released yet.
+    ''' </summary>
+    Private Sub KeepAlive()
+        Me.Bitmap.Tag = Me
+    End Sub
+
+    ''' <summary>
     ''' Disposes object
     ''' </summary>
     Sub Dispose() Implements IDisposable.Dispose
@@ -202,5 +211,18 @@ Public Class ClsDirectBitmap
         Me.Disposed = True
         Me.Bitmap.Dispose()
         Me.BitsHandle.Free()
+        GC.SuppressFinalize(Me)
+    End Sub
+
+    ''' <summary>
+    ''' Pinned memory is never released automatically. This prevents a leak for images which are not disposed explicitly.
+    ''' </summary>
+    Protected Overrides Sub Finalize()
+
+        If Me.Disposed = False AndAlso DirectBitMap_BitsHandle.IsAllocated = True Then
+            DirectBitMap_BitsHandle.Free()
+        End If
+        MyBase.Finalize()
+
     End Sub
 End Class

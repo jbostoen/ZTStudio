@@ -127,61 +127,118 @@ Public Class ClsAniFile
     ' Functions. 
 
     ''' <summary>
-    ''' Writes a .ani file, based on the info in this object
+    ''' File name of the .ani file for the graphics in a folder: [folder path] \ [folder name] .ani
     ''' </summary>
-    ''' <param name="strFileName">Destination filename</param>
-    ''' <returns></returns>
-    Public Function Write(Optional strFileName As String = Nothing)
+    ''' <param name="StrFolder">Folder</param>
+    Public Shared Function GetFileName(StrFolder As String) As String
+        Return StrFolder & "\" & Path.GetFileName(StrFolder) & ".ani"
+    End Function
 
+    ''' <summary>
+    ''' Writes a .ani file, based on the info in this object. Nothing is written if there are no views.
+    ''' </summary>
+    ''' <param name="StrFileName">Destination filename</param>
+    Public Sub Write(Optional StrFileName As String = Nothing)
 
-        If Not IsNothing(strFileName) Then
-            Me.FileName = strFileName
+        If Not IsNothing(StrFileName) Then
+            Me.FileName = StrFileName
         End If
 
-        ' This function will write out the .ani-file.
+        If Me.Views.Count = 0 Or Me.RelativeDirectories.Count = 0 Then
+            Exit Sub
+        End If
 
-        Try
+        Dim SbAni As New Text.StringBuilder()
+        SbAni.AppendLine("[animation]")
 
-            ' StringBuilder instead of repeated String & concatenation, and an indexed loop instead
-            ' of RelativeDirectories.IndexOf(s) (an O(n) scan per directory, while already iterating
-            ' that same list).
-            Dim SbAni As New Text.StringBuilder()
-            SbAni.AppendLine("[animation]")
+        ' Write out dirs
+        For IntDirIndex As Integer = 0 To Me.RelativeDirectories.Count - 1
+            SbAni.AppendLine("dir" & IntDirIndex & " = " & Me.RelativeDirectories(IntDirIndex))
+        Next
 
-            ' Write out dirs
-            For IntDirIndex As Integer = 0 To Me.RelativeDirectories.Count - 1
-                SbAni.AppendLine("dir" & IntDirIndex & " = " & Me.RelativeDirectories(IntDirIndex))
-            Next
+        ' Write out views
+        For Each StrView As String In Me.Views
+            SbAni.AppendLine("animation = " & StrView)
+        Next
 
-            ' Write out views
-            For Each s As String In Me.Views
-                SbAni.AppendLine("animation = " & s)
-            Next
+        ' Now, the coordinates
+        SbAni.AppendLine("x0 = " & Me.X0)
+        SbAni.AppendLine("y0 = " & Me.Y0)
+        SbAni.AppendLine("x1 = " & Me.X1)
+        SbAni.AppendLine("y1 = " & Me.Y1)
 
-            ' Now, the coordinates
-            SbAni.AppendLine("x0 = " & Me.X0)
-            SbAni.AppendLine("y0 = " & Me.Y0)
-            SbAni.AppendLine("x1 = " & Me.X1)
-            SbAni.AppendLine("y1 = " & Me.Y1)
+        MdlFormat.WriteFile(Me.FileName, Text.Encoding.ASCII.GetBytes(SbAni.ToString()))
 
-            Dim StrAni As String = SbAni.ToString()
+    End Sub
 
-            ' Write. StreamWriter(path) overwrites an existing file by default (equivalent to
-            ' append:=False), so there's no need to delete it first.
-            If Me.Views.Count > 0 And Me.RelativeDirectories.Count > 0 Then
-                Using outfile As New StreamWriter(Me.FileName)
-                    outfile.Write(StrAni.ToString())
-                End Using
+    ''' <summary>
+    ''' Reads a .ani file
+    ''' </summary>
+    ''' <param name="StrFileName">Source file name</param>
+    Public Shared Function Read(StrFileName As String) As ClsAniFile
+
+        Dim ObjAniFile As New ClsAniFile(StrFileName)
+
+        For Each StrLine As String In File.ReadAllLines(StrFileName)
+
+            Dim IntSeparator As Integer = StrLine.IndexOf("="c)
+            If IntSeparator < 1 Then
+                Continue For
             End If
 
-            Return 0
+            Dim StrKey As String = StrLine.Substring(0, IntSeparator).Trim().ToLower()
+            Dim StrValue As String = StrLine.Substring(IntSeparator + 1).Trim()
+            Dim IntValue As Integer = 0
+            Integer.TryParse(StrValue, IntValue)
 
-        Catch ex As Exception
-            MdlZTStudio.UnhandledError(Me.GetType().FullName, "Write", ex, False, ZTStudioErrorCategory.FileFormat)
-        End Try
+            Select Case StrKey
+                Case "animation" : ObjAniFile.Views.Add(StrValue, False)
+                Case "x0" : ObjAniFile.X0 = IntValue
+                Case "y0" : ObjAniFile.Y0 = IntValue
+                Case "x1" : ObjAniFile.X1 = IntValue
+                Case "y1" : ObjAniFile.Y1 = IntValue
+                Case Else
+                    If StrKey.StartsWith("dir") = True Then
+                        ObjAniFile.RelativeDirectories.Add(StrValue, False)
+                    End If
+            End Select
+
+        Next
+
+        Return ObjAniFile
 
     End Function
 
+    ''' <summary>
+    ''' <para>Tries to find out which views there are, based on the files in the folder of the .ani file.</para>
+    ''' <para>- N                 icons</para>
+    ''' <para>- N/H/S/G           user interface buttons</para>
+    ''' <para>- NE/NW/SE/SW       objects</para>
+    ''' <para>- N/NE/E/SE/S       animals, guests, staff...</para>
+    ''' <para>- 1-20              paths</para>
+    ''' </summary>
+    ''' <param name="StrPath">Folder</param>
+    ''' <returns>Array of views. Empty if they are not recognized.</returns>
+    Public Shared Function GetViews(StrPath As String) As String()
+
+        ' A set which contains another one goes first
+        Dim LstViewSets As New Generic.List(Of String()) From {
+            New String() {"N", "NE", "E", "SE", "S"},
+            New String() {"NE", "SE", "SW", "NW"},
+            New String() {"N", "H", "S", "G"},
+            New String() {"N"},
+            Enumerable.Range(1, IntPathViewCount).Select(Function(i) i.ToString()).ToArray()
+        }
+
+        For Each ArrViews As String() In LstViewSets
+            If ArrViews.All(Function(v) File.Exists(StrPath & "\" & v)) = True Then
+                Return ArrViews
+            End If
+        Next
+
+        Return New String() {}
+
+    End Function
 
     ''' <summary>
     ''' This sub tries to create a .ani-file. It does so based on the offsets of graphics it detects.
@@ -190,159 +247,66 @@ Public Class ClsAniFile
     ''' <param name="StrFileName">Destination filename</param>
     Public Sub CreateAniConfig(Optional StrFileName As String = Nothing)
 
-        ' This function needs a filename for the .ani-file, since it derives its directory from it.
-        ' It will take note of the 'dirs'
-        ' It will try to find out whether it is dealing with one of these 4 types:
-        '
-        ' N                 icons
-        ' NE/NW/SE/SW       objects
-        ' N/NE/E/SE/S       animals, guests, staff...
-        ' 1-20              paths
-
         If Not IsNothing(StrFileName) Then
             Me.FileName = StrFileName.Replace("/", "\")
         End If
 
-        Try
+        Dim StrPath As String = Path.GetFullPath(Path.GetDirectoryName(Me.FileName))
+        Dim StrRoot As String = Cfg_Path_Root.TrimEnd("\"c) & "\"
 
-        If Me.FileName = "" Then
-
-            ' Is there any path which leads up to this error?
-            MdlZTStudio.HandledError(Me.GetType().FullName, "CreateAniConfig", "Unexpected error: filename for .ani file is empty?", True, Nothing, ZTStudioErrorCategory.FileFormat)
-
-        Else
-
-            ' This is the full path and the relative path of the .ani file
-            Dim StrPath As String = Path.GetDirectoryName(Me.FileName)
-            Dim StrPathRelative As String
-            StrPathRelative = System.Text.RegularExpressions.Regex.Replace(StrPath, System.Text.RegularExpressions.Regex.Escape(Cfg_Path_Root) & "(\\|)", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
-
-            Dim ObjGraphic As New ClsGraphic(Nothing)
-
-            MdlZTStudio.Trace(Me.GetType().FullName, "CreateAniConfig", "Root path: * " & Cfg_Path_Root)
-            MdlZTStudio.Trace(Me.GetType().FullName, "CreateAniConfig", "Ani path: * " & StrPath & " -> " & StrPathRelative)
-
-            ' Set dirs. If this function is called multiple times, it won't do any harm.
-            Me.RelativeDirectories.Clear(False)
-            Me.RelativeDirectories.AddRange(Strings.Split(StrPathRelative, "\"), False)
-
-            ' Set views.
-            Me.Views.Clear(False)
-
-            If AllViewsExist(StrPath, "N", "NE", "E", "SE", "S") Then
-
-                ' This is typical for animals, guests, staff...
-                With Me.Views
-                    .Add("N", False)
-                    .Add("NE", False)
-                    .Add("E", False)
-                    .Add("SE", False)
-                    .Add("S", False)
-                End With
-
-                MdlZTStudio.Trace(Me.GetType().FullName, "CreateAniConfig", "Determination: 'animals', 'guests', 'staff', ...")
-
-            ElseIf AllViewsExist(StrPath, "NE", "SE", "SW", "NW") Then
-
-                ' This is typical for objects
-                With Me.Views
-                    .Add("NE", False)
-                    .Add("SE", False)
-                    .Add("SW", False)
-                    .Add("NW", False)
-                End With
-
-                MdlZTStudio.Trace(Me.GetType().FullName, "CreateAniConfig", "Determination: 'object'")
-
-            ElseIf AllViewsExist(StrPath, "N") Then
-
-                ' This is typical for icons
-                With Me.Views
-                    .Add("N", False)
-                End With
-
-                MdlZTStudio.Trace(Me.GetType().FullName, "CreateAniConfig", "Determination: 'icon'")
-
-            ElseIf AllViewsExist(StrPath, Enumerable.Range(1, IntPathViewCount).Select(Function(i) i.ToString()).ToArray()) Then
-
-                ' This is typical for paths
-                With Me.Views
-                    Dim IntX As Integer = 1
-                    While IntX <= IntPathViewCount
-                        .Add(IntX.ToString("0"), False)
-                        IntX += 1
-                    End While
-                End With
-
-                MdlZTStudio.Trace(Me.GetType().FullName, "CreateAniConfig", "Determination: 'path'")
-
-            ElseIf AllViewsExist(StrPath, "N", "H", "S", "G") Then
-
-                ' This is typical for objects
-                With Me.Views
-                    .Add("N", False)
-                    .Add("H", False)
-                    .Add("S", False)
-                    .Add("G", False)
-                End With
-
-                MdlZTStudio.Trace(Me.GetType().FullName, "CreateAniConfig", "Determination: 'ui button'")
-
-            Else
-
-                MdlZTStudio.Trace(Me.GetType().FullName, "CreateAniConfig", "Determination: unable to determine type of graphic in " & Path.GetDirectoryName(Me.FileName))
-
-            End If
-
-            ' Will only do something if views were detected, in a similar fashion to what's known.
-            ' For instance, if one graphic (SE) is used for 4 sides, ZTStudio will NOT recognize it and do nothing.
-            If Me.Views.Count > 0 Then
-                For Each StrAni In Me.Views
-
-                    ' We need to read every view for this graphic in the folder.
-                    ObjGraphic.Read(StrPath.Replace("\", "/") & "/" & StrAni)
-
-                    For Each ObjFrame As ClsFrame In ObjGraphic.Frames
-
-                        ' Get original hex
-                        ObjFrame.RenderCoreImageFromHex()
-
-                        ' Passes the bamboo.ani-test
-                        Me.X0 = Math.Min(Me.X0, -ObjFrame.OffsetX)
-                        Me.Y0 = Math.Min(Me.Y0, -ObjFrame.OffsetY)
-                        Me.X1 = Math.Max(Me.X1, -ObjFrame.OffsetX + ObjFrame.CoreImageBitmap.Width)
-                        Me.Y1 = Math.Max(Me.Y1, -ObjFrame.OffsetY + ObjFrame.CoreImageBitmap.Height)
-
-                    Next
-                Next
-            End If
-
-
+        If StrPath.StartsWith(StrRoot, StringComparison.OrdinalIgnoreCase) = False Then
+            MdlZTStudio.Log(ZTStudioLogLevel.Information, Me.GetType().FullName, "CreateAniConfig", "No .ani file created: '" & StrPath & "' is not a folder in the root folder.")
+            Exit Sub
         End If
+
+        ' Set dirs and views. If this function is called multiple times, it won't do any harm.
+        Me.RelativeDirectories.Clear(False)
+        Me.RelativeDirectories.AddRange(StrPath.Substring(StrRoot.Length).Split("\"c), False)
+        Me.Views.Clear(False)
+        Me.Views.AddRange(GetViews(StrPath), False)
+
+        ' For instance, if one graphic (SE) is used for 4 sides, ZTStudio will NOT recognize it and do nothing.
+        If Me.Views.Count = 0 Then
+            MdlZTStudio.Log(ZTStudioLogLevel.Information, Me.GetType().FullName, "CreateAniConfig", "No .ani file created: the views in '" & StrPath & "' are not recognized.")
+            Exit Sub
+        End If
+
+        Me.X0 = 0
+        Me.Y0 = 0
+        Me.X1 = 0
+        Me.Y1 = 0
+
+        ' Only the size and offsets of each frame matter. There is no need to render them.
+        For Each StrView As String In Me.Views
+
+            Dim ArrBytes As Byte() = File.ReadAllBytes(StrPath & "\" & StrView)
+
+            For Each IntPosition As Integer In MdlFormat.ParseGraphic(ArrBytes).FramePositions
+
+                Dim IntHeight As Integer = MdlFormat.ReadUInt16(ArrBytes, IntPosition) And &H7FFF
+                Dim IntWidth As Integer = MdlFormat.ReadUInt16(ArrBytes, IntPosition + 2)
+
+                If IntHeight = 0 Or IntWidth = 0 Then
+                    Continue For
+                End If
+
+                ' Passes the bamboo.ani-test
+                Dim IntTop As Integer = -MdlFormat.ReadInt16(ArrBytes, IntPosition + 4)
+                Dim IntLeft As Integer = -MdlFormat.ReadInt16(ArrBytes, IntPosition + 6)
+                Me.X0 = Math.Min(Me.X0, IntLeft)
+                Me.Y0 = Math.Min(Me.Y0, IntTop)
+                Me.X1 = Math.Max(Me.X1, IntLeft + IntWidth)
+                Me.Y1 = Math.Max(Me.Y1, IntTop + IntHeight)
+
+            Next
+        Next
 
         Me.Write()
 
-        Catch ex As Exception
-            MdlZTStudio.UnhandledError(Me.GetType().FullName, "CreateAniConfig", ex, True, ZTStudioErrorCategory.FileFormat)
-        End Try
-
     End Sub
 
-    ''' <summary>
-    ''' Checks whether a file exists for every given view name directly under StrPath (e.g.
-    ''' StrPath\N, StrPath\NE, ...). Extracted to replace several near-identical chains of
-    ''' File.Exists(...) = True And File.Exists(...) = True And ... previously used in
-    ''' CreateAniConfig() to detect which "shape" of graphic (icon, object, animal, path, ui
-    ''' button) this .ani file is being generated for.
-    ''' </summary>
-    ''' <param name="StrPath">Directory to look for the views in.</param>
-    ''' <param name="Views">View names to check for, e.g. "N", "NE", "1", "20".</param>
-    Private Function AllViewsExist(StrPath As String, ParamArray Views() As String) As Boolean
-        Return Views.All(Function(v) File.Exists(StrPath & "\" & v))
-    End Function
-
-
-    Public Sub New(myFileName As String)
-        Me.fileName = myFileName
+    Public Sub New(StrFileName As String)
+        Me.FileName = StrFileName
     End Sub
+
 End Class

@@ -42,6 +42,12 @@ Public Class FrmBatchOffsetFix
     ''' <param name="e">EventArgs</param>
     Private Async Sub BtnBatchOffsetting_Click(sender As Object, e As EventArgs) Handles BtnBatchOffsettFix.Click
 
+        ' The .ani files need paths which are relative to the root folder
+        If (TxtFolder.Text.TrimEnd("\"c) & "\").StartsWith(Cfg_Path_Root.TrimEnd("\"c) & "\", StringComparison.OrdinalIgnoreCase) = False OrElse IO.Directory.Exists(TxtFolder.Text) = False Then
+            MdlZTStudio.HandledError(Me.GetType().FullName, "BtnBatchOffsetting_Click", "Select a folder in the root folder: " & Cfg_Path_Root)
+            Exit Sub
+        End If
+
         ' Prevent double click, clicking too fast etc.
         ' Re-enable this when the batch process has finished.
         BtnBatchOffsettFix.Enabled = False
@@ -49,18 +55,26 @@ Public Class FrmBatchOffsetFix
         BtnCancel.Enabled = True
 
         ObjCancellationTokenSource = New CancellationTokenSource()
+        Dim ObjProgress As New Progress(Of Integer)(Sub(i) PBProgress.Value = i)
+        Dim ObjResult As ClsBatchResult = Nothing
 
         Try
             ' Runs procedure
-            Await MdlTasks.BatchOffsetFixFolderZT1(TxtFolder.Text, New Point(numLeftRight.Value, numUpDown.Value), PBProgress, ObjCancellationTokenSource.Token)
+            ObjResult = Await MdlTasks.BatchOffsetFixFolderZT1(TxtFolder.Text, New Point(numLeftRight.Value, numUpDown.Value), ObjProgress, ObjCancellationTokenSource.Token)
+        Catch ex As Exception
+            MdlZTStudio.UnhandledError(Me.GetType().FullName, "BtnBatchOffsetting_Click", ex, False)
         Finally
             ObjCancellationTokenSource.Dispose()
             ObjCancellationTokenSource = Nothing
+
+            BtnBatchOffsettFix.Enabled = True
+            btnSelect.Enabled = True
+            BtnCancel.Enabled = False
         End Try
 
-        BtnBatchOffsettFix.Enabled = True
-        btnSelect.Enabled = True
-        BtnCancel.Enabled = False
+        If IsNothing(ObjResult) = False Then
+            FrmReport.ShowResult(Me, ObjResult)
+        End If
 
     End Sub
 
@@ -102,8 +116,7 @@ Public Class FrmBatchOffsetFix
     End Sub
 
     ''' <summary>
-    ''' Handles form closing. Requests cancellation of a batch offset fix that may still be running in the
-    ''' background, so it does not keep trying to marshal progress updates onto controls that are about to be disposed.
+    ''' Handles form closing. The task runs in the background: cancel it, and wait until everything is restored.
     ''' </summary>
     ''' <param name="sender">Object</param>
     ''' <param name="e">FormClosingEventArgs</param>
@@ -111,7 +124,10 @@ Public Class FrmBatchOffsetFix
 
         If IsNothing(ObjCancellationTokenSource) = False Then
             ObjCancellationTokenSource.Cancel()
+            BtnCancel.Enabled = False
+            e.Cancel = True
         End If
 
     End Sub
+
 End Class

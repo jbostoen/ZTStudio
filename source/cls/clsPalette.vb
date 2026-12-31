@@ -15,8 +15,12 @@ Public Class ClsPalette
     Dim Pal_FileName As String = vbNullString ' The filename
     Dim Pal_Colors As New List(Of System.Drawing.Color) ' The actual list of colors. Should be 256 maximum, with the first one signifying the color that will be considered 'transparent'.
     Dim Pal_Parent As ClsGraphic = Nothing ' The graphic which is owner of this palette (not always set!)
-    Dim Pal_ColorIndexCache As New Dictionary(Of System.Drawing.Color, Integer) ' Maps a color to its index in Pal_Colors, rebuilt whenever Pal_Colors' count changes. Avoids a linear scan per lookup.
-    Dim Pal_ColorIndexCacheCount As Integer = 0 ' The value of Pal_Colors.Count for which Pal_ColorIndexCache was last built.
+    Dim Pal_ColorIndexCache As New Dictionary(Of Integer, Integer) ' Maps an opaque color (ARGB) to its index in Pal_Colors. Does not contain index 0. Avoids a linear scan per lookup.
+    Dim Pal_ClosestIndexCache As New Dictionary(Of Integer, Integer) ' Same, for colors which are not in a full palette: index of the closest color.
+    Dim Pal_ColorIndexCacheCount As Integer = -1 ' The value of Pal_Colors.Count for which the caches were last built.
+    Dim Pal_FileVersion As String = vbNullString ' Identifies the version of the file on disk which was last read or written.
+    Dim Pal_HasAddedColors As Boolean = False ' Whether colors were added since the file was last read or written.
+    Dim Pal_RecoloredColors As New Dictionary(Of Integer, System.Drawing.Color) ' Index and original color of the colors which were replaced by Recolor()
 
     ''' <summary>
     ''' Creates a new instance of this class. Sets the parent graphic.
@@ -38,17 +42,26 @@ Public Class ClsPalette
 
     ''' <summary>
     ''' Inserts a color at the given index. Prefer this over mutating Colors directly (e.g.
-    ''' Colors.Insert(...)): the color index cache is invalidated automatically here rather than
-    ''' relying on every caller to remember to do so (see issue #61 - a caller that mutates Colors
-    ''' directly and forgets to invalidate the cache would silently get stale lookups afterward).
+    ''' Colors.Insert(...)): the frames in the parent graphic (if any) refer to colors by their index,
+    ''' so all indexes after the new color need to change too.
     ''' </summary>
-    ''' <param name="IntIndex">Index to insert at.</param>
+    ''' <param name="IntIndex">Index to insert at. Index 0 is always the transparent color, so this should be at least 1 if there are colors.</param>
     ''' <param name="ObjColor">Color to insert.</param>
     Public Sub AddColorAt(IntIndex As Integer, ObjColor As System.Drawing.Color)
+
+        If Me.Colors.Count >= IntMaxPaletteColors Then
+            Throw New InvalidOperationException("The maximum of 255 (+1 transparent) colors has been reached.")
+        End If
+        If IntIndex > Me.Colors.Count Or (IntIndex < 1 And Me.Colors.Count > 0) Then
+            Throw New ArgumentOutOfRangeException(NameOf(IntIndex), "A color can not be added at index " & IntIndex & ".")
+        End If
+
         Me.Colors.Insert(IntIndex, ObjColor)
-        ' Count changes here, so the existing count-based check in EnsureColorIndexCache() already
-        ' catches this on the next lookup - no explicit invalidation needed, but harmless to be sure.
         Me.InvalidateColorIndexCache()
+        Pal_RecoloredColors.Clear()
+
+        Me.RemapFrames(Function(i) If(i >= IntIndex, i + 1, i))
+
     End Sub
 
     ''' <summary>
@@ -60,31 +73,134 @@ Public Class ClsPalette
     ''' <param name="ObjColor">New color.</param>
     Public Sub ReplaceColorAt(IntIndex As Integer, ObjColor As System.Drawing.Color)
         Me.Colors(IntIndex) = ObjColor
+        Pal_RecoloredColors.Remove(IntIndex)
         Me.InvalidateColorIndexCache()
+        Me.ResetFrameBitmaps()
     End Sub
 
     ''' <summary>
-    ''' Moves the color at IntIndexNow to IntIndexDest, and regenerates the CoreImageHex of every
-    ''' frame in the parent graphic (if any) to reflect the new color indexes - mirroring the
-    ''' existing pattern in ImportFromPNG()/ImportFromGIMPPalette(). Prefer this over manually
-    ''' removing/re-inserting into Colors - that remove/insert pair leaves Count unchanged, so the
-    ''' color index cache would otherwise silently go stale for every color between the old and new
-    ''' position (see issue #61).
+    ''' Returns the colors of this palette, with some of them replaced. This palette does not change.
+    ''' </summary>
+    ''' <param name="IntStart">Index of the first color to replace</param>
+    ''' <param name="LstColors">New colors. The first one is the transparent color, so it's ignored.</param>
+    Public Function GetRecoloredColors(IntStart As Integer, LstColors As Generic.List(Of System.Drawing.Color)) As Generic.List(Of System.Drawing.Color)
+
+        If IntStart < 1 Or LstColors.Count < 2 Or IntStart + LstColors.Count - 1 > Me.Colors.Count Then
+            Throw New InvalidOperationException("These " & (LstColors.Count - 1) & " colors can not replace the colors starting from index " & IntStart & ". This palette has " & Me.Colors.Count & " colors.")
+        End If
+
+        Dim LstResult As New Generic.List(Of System.Drawing.Color)(Me.Colors)
+        For IntColor As Integer = 1 To LstColors.Count - 1
+            LstResult(IntStart + IntColor - 1) = LstColors(IntColor)
+        Next
+        Return LstResult
+
+    End Function
+
+    ''' <summary>
+    ''' Replaces some colors, like the game does if the player chooses another color for a building. This can be undone by RestoreColors().
+    ''' </summary>
+    ''' <param name="IntStart">Index of the first color to replace</param>
+    ''' <param name="LstColors">New colors. The first one is the transparent color, so it's ignored.</param>
+    Public Sub Recolor(IntStart As Integer, LstColors As Generic.List(Of System.Drawing.Color))
+
+        Dim LstNewColors As Generic.List(Of System.Drawing.Color) = Me.GetRecoloredColors(IntStart, LstColors)
+
+        For IntIndex As Integer = IntStart To IntStart + LstColors.Count - 2
+            If Pal_RecoloredColors.ContainsKey(IntIndex) = False Then
+                Pal_RecoloredColors.Add(IntIndex, Me.Colors(IntIndex))
+            End If
+            Me.Colors(IntIndex) = LstNewColors(IntIndex)
+        Next
+
+        Me.InvalidateColorIndexCache()
+        Me.ResetFrameBitmaps()
+
+    End Sub
+
+    ''' <summary>
+    ''' Restores the colors which were replaced by Recolor()
+    ''' </summary>
+    ''' <returns>Boolean. False if there was nothing to restore.</returns>
+    Public Function RestoreColors() As Boolean
+
+        If Pal_RecoloredColors.Count = 0 Then
+            Return False
+        End If
+
+        For Each ObjColor As KeyValuePair(Of Integer, System.Drawing.Color) In Pal_RecoloredColors
+            Me.Colors(ObjColor.Key) = ObjColor.Value
+        Next
+
+        Pal_RecoloredColors.Clear()
+        Me.InvalidateColorIndexCache()
+        Me.ResetFrameBitmaps()
+        Return True
+
+    End Function
+
+    ''' <summary>
+    ''' Moves the color at IntIndexNow to IntIndexDest, and updates the color indexes in every
+    ''' frame in the parent graphic (if any). The frames are not encoded again, so nothing else changes.
     ''' </summary>
     ''' <param name="IntIndexNow">Current index of the color to move.</param>
     ''' <param name="IntIndexDest">Index to move it to.</param>
     Public Sub MoveColorTo(IntIndexNow As Integer, IntIndexDest As Integer)
 
+        If IntIndexNow < 1 Or IntIndexDest < 1 Or IntIndexNow >= Me.Colors.Count Or IntIndexDest >= Me.Colors.Count Then
+            Throw New ArgumentOutOfRangeException(NameOf(IntIndexDest), "The color at index " & IntIndexNow & " can not be moved to index " & IntIndexDest & ". The transparent color always has index 0.")
+        End If
+
         Dim ObjColorToMove As System.Drawing.Color = Me.Colors(IntIndexNow)
         Me.Colors.RemoveAt(IntIndexNow)
         Me.Colors.Insert(IntIndexDest, ObjColorToMove)
+        Pal_RecoloredColors.Clear()
 
         Me.InvalidateColorIndexCache()
 
+        Me.RemapFrames(Function(i)
+                           If i = IntIndexNow Then
+                               Return IntIndexDest
+                           ElseIf i > IntIndexNow And i <= IntIndexDest Then
+                               Return i - 1
+                           ElseIf i < IntIndexNow And i >= IntIndexDest Then
+                               Return i + 1
+                           End If
+                           Return i
+                       End Function)
+
+    End Sub
+
+    ''' <summary>
+    ''' Replaces all color indexes in the frames of the parent graphic. The images look the same, so they don't need to be rendered again.
+    ''' </summary>
+    ''' <param name="FnNewIndex">Returns the new index for an existing index</param>
+    Private Sub RemapFrames(FnNewIndex As Func(Of Integer, Integer))
+
+        If IsNothing(Me.Parent) = True Then
+            Exit Sub
+        End If
+
+        Dim ArrNewIndexes(255) As Byte
+        For IntIndex As Integer = 0 To 255
+            ' There is no index 256. A frame can only refer to index 255 here if it was already wrong.
+            ArrNewIndexes(IntIndex) = CByte(Math.Min(255, FnNewIndex(IntIndex)))
+        Next
+
+        For Each ObjFrame As ClsFrame In Me.Parent.Frames
+            MdlFormat.RemapFrame(ObjFrame.CoreImageBytes, ArrNewIndexes)
+        Next
+
+    End Sub
+
+    ''' <summary>
+    ''' Makes sure the frames of the parent graphic (if any) are rendered again when they are needed, because a color changed.
+    ''' </summary>
+    Public Sub ResetFrameBitmaps()
+
         If IsNothing(Me.Parent) = False Then
             For Each ObjFrame As ClsFrame In Me.Parent.Frames
-                ObjFrame.CoreImageHex = Nothing
-                ObjFrame.BitMapToHex()
+                ObjFrame.CoreImageBitmap = Nothing
             Next
         End If
 
@@ -129,65 +245,108 @@ Public Class ClsPalette
         End Set
     End Property
 
+    ''' <summary>
+    ''' Whether colors were added by GetColorIndex(), which are not in the .pal file yet.
+    ''' </summary>
+    Public ReadOnly Property HasAddedColors As Boolean
+        Get
+            Return Pal_HasAddedColors
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' Identifies the current version of a file, without reading it.
+    ''' </summary>
+    Private Shared Function GetFileVersion(StrFileName As String) As String
+        Dim ObjFile As New FileInfo(StrFileName)
+        Return If(ObjFile.Exists, ObjFile.LastWriteTimeUtc.Ticks & "/" & ObjFile.Length, vbNullString)
+    End Function
+
+    ''' <summary>
+    ''' Whether the .pal file changed since it was last read or written by this object.
+    ''' </summary>
+    Public Function IsChangedOnDisk() As Boolean
+        Return Me.FileName = vbNullString OrElse GetFileVersion(Me.FileName) <> Pal_FileVersion
+    End Function
 
     ''' <summary>
     ''' Reads a ZT1 Color palette (.pal file).
     ''' </summary>
     ''' <param name="StrFileName">Optional source filename. If not specified, defaults to filename property if already set</param>
+    ''' <exception cref="ZTStudioFileFormatException">The file is missing or damaged. The colors in this object did not change.</exception>
     Sub ReadPal(Optional StrFileName As String = vbNullString)
 
-        If StrFileName <> vbNullString Then
-            Me.FileName = StrFileName
+        If StrFileName = vbNullString Then
+            StrFileName = Me.FileName
         End If
 
-        ' File does not exist.
-        If File.Exists(Me.FileName) = False Then
-            ' Fatal error if used for a graphic. Any further processing of graphics could lead to issues.
-            MdlZTStudio.HandledError(Me.GetType().FullName, "ReadPal", "Could not find '" & Pal_FileName & "'", (IsNothing(Me.Parent) = False), ObjCategory:=ZTStudioErrorCategory.FileFormat)
+        If File.Exists(StrFileName) = False Then
+            Throw New ZTStudioFileFormatException(Me.GetType().FullName, "ReadPal", New FileNotFoundException("Could not find the color palette '" & StrFileName & "'."))
         End If
 
-        ' Read full file.
-        Dim ArrBytes As Byte() = IO.File.ReadAllBytes(Pal_FileName)
-        Dim ArrHex As String() = Array.ConvertAll(ArrBytes, Function(b) b.ToString("X2"))
+        Dim StrFileVersion As String = GetFileVersion(StrFileName)
+        Dim LstColors As List(Of System.Drawing.Color) = ParsePal(File.ReadAllBytes(StrFileName), StrFileName)
 
-        ' Now, the first bytes tell us how many colors there are.
-        ' ZT1 Graphics only support a limited amount of colors (255?)
-        ' So only the first 2 bytes (rather than the first 4) signal how many blocks of 4 bytes will follow.
-        Dim Pal_NumberOfColors As Integer = CInt("&H" & ArrHex(1) & ArrHex(0))
-
-        ' Jump to what matters.
-        ArrHex = ArrHex.Skip(4).ToArray()
-        Me.Colors = New List(Of System.Drawing.Color)
-
-        ' Validate the file actually contains as many 4-byte color blocks as declared.
-        ' A truncated/corrupt .pal file would otherwise silently be read with fewer colors than expected.
-        If ArrHex.Length <> Pal_NumberOfColors * 4 Then
-            MdlZTStudio.HandledError(Me.GetType().FullName, "ReadPal", "Color palette '" & Me.FileName & "' declares " & Pal_NumberOfColors & " colors, but contains " & (ArrHex.Length \ 4) & " (file may be truncated or corrupt).", (IsNothing(Me.Parent) = False), ObjCategory:=ZTStudioErrorCategory.FileFormat)
-        End If
-
-        ' Read number of colors. Only 3 bytes per color are relevant. So starting from byte 8, then 12, 16, 20...
-        ' One byte can be ignored safely as it is nearly always (FF). Refers to opacity of a color, but unused in the game.
-        While ArrHex.Length > 0
-
-            ' Turn bytes/hex values into a color
-            Dim ObjColor As Color = System.Drawing.Color.FromArgb(CInt("&H" & ArrHex(3)), CInt("&H" & ArrHex(0)), CInt("&H" & ArrHex(1)), CInt("&H" & ArrHex(2)))
-
-            MdlZTStudio.Trace(Me.GetType().FullName, "ReadPal", "Color is " & ObjColor.ToArgb().ToString())
-
-            Me.Colors.Add(ObjColor, False)
-
-            ' Remove these bytes
-            ArrHex = ArrHex.Skip(4).ToArray()
-
-        End While
+        Me.FileName = StrFileName
+        Me.Colors = LstColors
+        Pal_RecoloredColors.Clear()
+        Me.InvalidateColorIndexCache()
+        Pal_FileVersion = StrFileVersion
+        Pal_HasAddedColors = False
 
     End Sub
+
+    ''' <summary>
+    ''' Converts the bytes of a .pal file to a list of colors.
+    ''' </summary>
+    ''' <param name="ArrBytes">Contents of the file</param>
+    ''' <param name="StrFileName">File name, to mention in errors</param>
+    Private Shared Function ParsePal(ArrBytes As Byte(), StrFileName As String) As List(Of System.Drawing.Color)
+
+        ' The first 4 bytes tell how many colors there are. Next, there are 4 bytes for each color: red, green, blue, alpha.
+        Dim IntColorsPresent As Integer = (ArrBytes.Length - 4) \ 4
+        Dim IntColors As Integer = If(ArrBytes.Length < 4, 0, MdlFormat.ReadUInt16(ArrBytes, 0))
+
+        If ArrBytes.Length < 4 OrElse IntColors > IntColorsPresent Then
+            Throw New ZTStudioFileFormatException("ClsPalette", "ReadPal", New InvalidDataException("The color palette '" & StrFileName & "' is damaged: it should contain " & IntColors & " colors, but it only has " & Math.Max(0, IntColorsPresent) & "."))
+        End If
+        If IntColors > IntMaxPaletteColors Then
+            Throw New ZTStudioFileFormatException("ClsPalette", "ReadPal", New InvalidDataException("The color palette '" & StrFileName & "' has " & IntColors & " colors, while the maximum is " & IntMaxPaletteColors & "."))
+        End If
+        If ArrBytes.Length <> 4 + IntColors * 4 Then
+            MdlZTStudio.Log(ZTStudioLogLevel.Information, "ClsPalette", "ReadPal", "'" & StrFileName & "' has " & (ArrBytes.Length - 4 - IntColors * 4) & " extra bytes.")
+        End If
+
+        Dim LstColors As New List(Of System.Drawing.Color)
+
+        ' The alpha byte is nearly always FF and is not used in the game.
+        For IntPosition As Integer = 4 To IntColors * 4 Step 4
+            LstColors.Add(System.Drawing.Color.FromArgb(ArrBytes(IntPosition + 3), ArrBytes(IntPosition), ArrBytes(IntPosition + 1), ArrBytes(IntPosition + 2)), False)
+        Next
+
+        Return LstColors
+
+    End Function
 
     ''' <summary>
     ''' Fills a datagridview with all colors. Changes the row heading to match the color. Implements some performance-boosts.
     ''' </summary>
     ''' <param name="ObjDataGridView">The datagridview where colors should be shown in</param>
     Sub FillPaletteGrid(ObjDataGridView As DataGridView)
+
+        ' Filling the grid is slow, and different views of an object often have the same colors.
+        If ObjDataGridView.Rows.Count = Me.Colors.Count And Me.Colors.Count > 0 Then
+            Dim BlnEqual As Boolean = True
+            For IntIndex As Integer = 0 To Me.Colors.Count - 1
+                If ObjDataGridView.Rows(IntIndex).DefaultCellStyle.BackColor.ToArgb() <> System.Drawing.Color.FromArgb(255, Me.Colors(IntIndex)).ToArgb() Then
+                    BlnEqual = False
+                    Exit For
+                End If
+            Next
+            If BlnEqual = True Then
+                Exit Sub
+            End If
+        End If
 
         MdlZTStudio.Trace(Me.GetType().FullName, "FillPaletteGrid", "Preparing to add all colors to datagridview")
 
@@ -234,22 +393,26 @@ Public Class ClsPalette
 
     ''' <summary>
     ''' Rebuilds the color index cache if the palette's color count has changed since it was last
-    ''' built. Colors are iterated from index 0 forward, so a later duplicate overwrites an earlier
-    ''' one in the cache, matching the "last matching index wins" behavior of LastIndexOf (relied
-    ''' upon by e.g. restrant.pal, which lists one color twice). Shared by GetColorIndex() and
-    ''' TryGetColorIndex() so both use the same up-to-date cache.
+    ''' built. Colors are iterated from index 1 forward, so a later duplicate overwrites an earlier
+    ''' one in the cache (relied upon by e.g. restrant.pal, which lists one color twice).
+    ''' The alpha value in the .pal file has no meaning, so it is ignored.
     ''' </summary>
     Private Sub EnsureColorIndexCache()
 
         If Pal_ColorIndexCacheCount <> Me.Colors.Count Then
             Pal_ColorIndexCache.Clear()
-            For IntIndex As Integer = 0 To Me.Colors.Count - 1
-                Pal_ColorIndexCache(Me.Colors(IntIndex)) = IntIndex
+            Pal_ClosestIndexCache.Clear()
+            For IntIndex As Integer = 1 To Me.Colors.Count - 1
+                Pal_ColorIndexCache(GetOpaque(Me.Colors(IntIndex).ToArgb())) = IntIndex
             Next
             Pal_ColorIndexCacheCount = Me.Colors.Count
         End If
 
     End Sub
+
+    Private Shared Function GetOpaque(IntArgb As Integer) As Integer
+        Return IntArgb Or &HFF000000
+    End Function
 
     ''' <summary>
     ''' Looks up a color's index in this palette with no side effects: unlike GetColorIndex(), it
@@ -264,12 +427,17 @@ Public Class ClsPalette
 
         EnsureColorIndexCache()
 
-        If Pal_ColorIndexCache.TryGetValue(ObjColor, IntIndex) = False Then
-            IntIndex = -1
-            Return False
+        Dim IntOpaque As Integer = GetOpaque(ObjColor.ToArgb())
+
+        If Pal_ColorIndexCache.TryGetValue(IntOpaque, IntIndex) = True Then
+            Return True
+        ElseIf Me.Colors.Count > 0 AndAlso GetOpaque(Me.Colors(0).ToArgb()) = IntOpaque Then
+            IntIndex = 0
+            Return True
         End If
 
-        Return True
+        IntIndex = -1
+        Return False
 
     End Function
 
@@ -280,8 +448,20 @@ Public Class ClsPalette
     ''' <param name="BlnAddToPalette">Add the color to the palette if it's not present</param>
     ''' <returns></returns>
     Public Function GetColorIndex(ObjColor As System.Drawing.Color, Optional BlnAddToPalette As Boolean = True) As Integer
+        Return Me.GetColorIndex(ObjColor.ToArgb(), BlnAddToPalette, True)
+    End Function
 
-        EnsureColorIndexCache()
+    ''' <summary>
+    ''' Returns the index of a color within this palette.
+    ''' </summary>
+    ''' <param name="IntArgb">The color of which the index in this palette should be returned</param>
+    ''' <param name="BlnAddToPalette">Add the color to the palette if it's not present</param>
+    ''' <param name="BlnBackgroundIsTransparent">
+    ''' Whether opaque pixels in the transparent color of this palette, or in ZT Studio's background color, are transparent.
+    ''' This is needed for images without transparency. In images with transparency, those pixels are part of the picture.
+    ''' </param>
+    ''' <returns>Index. 0 = transparent</returns>
+    Public Function GetColorIndex(IntArgb As Integer, BlnAddToPalette As Boolean, BlnBackgroundIsTransparent As Boolean) As Integer
 
         If Me.Colors.Count = 0 Then
             ' This is a new color palette with no colors defined yet.
@@ -289,186 +469,160 @@ Public Class ClsPalette
             Me.Colors.Add(System.Drawing.Color.FromArgb(0, Cfg_Grid_BackGroundColor), False)
         End If
 
-        ' Look up the color's index via the cache instead of scanning the list linearly.
-        Dim IntColorIndex As Integer
-        If Pal_ColorIndexCache.TryGetValue(ObjColor, IntColorIndex) = False Then
-            IntColorIndex = -1
+        EnsureColorIndexCache()
+
+        ' Fully transparent
+        If (IntArgb And &HFF000000) = 0 Then
+            Return 0
         End If
 
-        If IntColorIndex >= 0 Then
+        Dim IntOpaque As Integer = GetOpaque(IntArgb)
+        Dim IntColorIndex As Integer
 
-            ' Color has been found, return the index
-            ' restrant.pal has a color listed twice.
-            ' The graphic seems to rely on the last index.
+        ' restrant.pal has a color listed twice.
+        ' The graphic seems to rely on the last index.
+        If Pal_ColorIndexCache.TryGetValue(IntOpaque, IntColorIndex) = True Then
+            Return IntColorIndex
+        End If
+
+        If BlnBackgroundIsTransparent = True AndAlso
+            (IntOpaque = GetOpaque(Me.Colors(0).ToArgb()) OrElse IntOpaque = GetOpaque(Cfg_Grid_BackGroundColor.ToArgb())) Then
+            Return 0
+        End If
+
+        ' The color was not found in this palette. Add it?
+        ' The last colors may be reserved for colors which can be changed in the game.
+        Dim IntLimit As Integer = IntMaxPaletteColors - Cfg_Palette_ReservedColors
+
+        If Me.Colors.Count < IntLimit Then
+
+            If BlnAddToPalette = False Then
+                Return -1
+            End If
+
+            Me.Colors.Add(System.Drawing.Color.FromArgb(IntOpaque), False)
+            IntColorIndex = Me.Colors.Count - 1
+
+            ' Keep the cache up to date, rather than building it again for each new color
+            Pal_ColorIndexCache(IntOpaque) = IntColorIndex
+            Pal_ColorIndexCacheCount = Me.Colors.Count
+            Pal_HasAddedColors = True
             Return IntColorIndex
 
-        ElseIf ObjColor.A = 0 Then
+        End If
 
-            ' This color palette uses a different transparent color.
-            ' However, the .PNG contained a color with with alpha = 0 (transparent)
-            Return 0
+        If Pal_ClosestIndexCache.TryGetValue(IntOpaque, IntColorIndex) = True Then
+            Return IntColorIndex
+        End If
 
-        ElseIf ObjColor = Cfg_Grid_BackGroundColor Then
+        ' No decision made yet
+        If Cfg_Palette_Quantization = 0 Then
 
-            ' The images being imported use a color which has been explicitly set as the background (or transparent) color in ZT Studio.
-            Return 0
+            Dim StrDetails As String =
+                "The color palette '" & Me.FileName & "' already contains the maximum of " & IntLimit & " colors" &
+                If(Cfg_Palette_ReservedColors > 0, " (" & Cfg_Palette_ReservedColors & " are reserved)", "") & "."
 
-        ElseIf ObjColor.A = 255 And ObjColor.R = Me.Colors(0).R And ObjColor.G = Me.Colors(0).G And ObjColor.B = Me.Colors(0).B Then
+            If MdlZTStudio.Confirm(StrDetails & vbCrLf & vbCrLf &
+                "Color: " & System.Drawing.Color.FromArgb(IntOpaque).ToString() & vbCrLf &
+                "Transparent color: " & Me.Colors(0).ToString() & vbCrLf &
+                "Graphic: " & If(IsNothing(Me.Parent), "", Me.Parent.FileName) & vbCrLf & vbCrLf &
+                "ZT Studio can pick the closest matching color used so far." & vbCrLf &
+                "You can expect a degradation in graphic quality." & vbCrLf & vbCrLf &
+                "Press [Yes] to do this for all colors until you close ZT Studio." & vbCrLf &
+                "Press [No] to stop, and fix the images or the color palette first.", "Too many colors!") = False Then
 
-            ' Hotfix for opacity issue
-            ' The specified color is opaque, but RGB-values are identical to the transparent color within this palette
-            Return 0
-
-        Else
-
-            ' The color was not found in this palette. Add it?
-
-            If Me.Colors.Count < IntMaxPaletteColors And BlnAddToPalette = True Then
-
-                ' Add the color: the maximum number of colors has not been reached and it's been explicitly allowed to do so.
-                Me.Colors.Add(ObjColor, False)
-                Return Me.Colors.Count - 1  ' Return last item index
-
-            ElseIf Me.Colors.Count = IntMaxPaletteColors Then
-
-                MdlZTStudio.Trace(Me.GetType().FullName, "GetColorIndex", "Reached maximum amount of colors.")
-
-                ' No decision made yet
-                If Cfg_Palette_Quantization = 0 Then
-
-                    If MsgBox("The current palette (" & Me.FileName & ") already contains the maximum amount of colors (" & Me.Colors.Count & ")." & vbCrLf & vbCrLf &
-                           "Color: " & ObjColor.ToString() & vbCrLf &
-                           "Transparent color: " & Me.Colors(0).ToString & vbCrLf &
-                           "Graphic: " & Me.Parent.FileName & vbCrLf & vbCrLf &
-                           "ZT Studio can pick the closest matching color used so far." & vbCrLf &
-                           "You can expect a degradation in graphic quality." & vbCrLf &
-                           "Press [Yes] to ignore all warnings until you close ZT Studio." & vbCrLf &
-                           "Press [No] to quit ZT Studio and fix things first.",
-                           vbYesNo + vbCritical + vbApplicationModal, "Too many colors!") = vbYes Then
-                        Cfg_Palette_Quantization = 1
-
-
-                        MdlZTStudio.Trace(Me.GetType().FullName, "GetColorIndex", "User opted to use color quantization.")
-
-                    Else
-
-                        ' Quit ZT Studio, there will be too many errors popping up after this.
-                        MdlZTStudio.Trace(Me.GetType().FullName, "GetColorIndex", "User opted to quit ZT Studio.")
-                        End
-
-                    End If
-                End If
-
-                ' Color quantization method by HENDRIX 
-                ' Checking in HSV space to find the closest color in the full palette.
-                Dim h1 As Single
-                Dim S1 As Single
-                Dim v1 As Single
-                Dim h2 As Single
-                Dim S2 As Single
-                Dim v2 As Single
-                Dim LstDistances As New List(Of Short)
-                h1 = ObjColor.GetHue()
-                S1 = ObjColor.GetSaturation()
-                v1 = ObjColor.GetBrightness()
-
-                For Each ObjColorInPalette As System.Drawing.Color In Me.Colors
-
-                    h2 = h1 - ObjColorInPalette.GetHue()
-                    S2 = S1 - ObjColorInPalette.GetSaturation()
-                    v2 = v1 - ObjColorInPalette.GetBrightness()
-
-                    ' In HSV it's possible to use simple euclidean distance. Results are reasonably good.
-                    LstDistances.Add(Math.Sqrt(h2 * h2 + S2 * S2 + v2 * v2))
-
-                Next
-
-                ' See at which index in the existing color palette the least distance occured
-                Return LstDistances.LastIndexOf(LstDistances.Min())
-
-            Else
-                MdlZTStudio.HandledError(Me.GetType().FullName, "GetColorIndex", "Unexpected case: not allowed to add colors, but only " & Me.Colors.Count & " colors in the palette?", True)
+                Throw New ZTStudioFileFormatException(Me.GetType().FullName, "GetColorIndex", New InvalidOperationException("Too many colors. " & StrDetails))
 
             End If
 
+            Cfg_Palette_Quantization = 1
+            MdlZTStudio.Log(ZTStudioLogLevel.Information, Me.GetType().FullName, "GetColorIndex", "User opted to use color quantization.")
+
         End If
 
-        Return -1 ' Will never be reached, just for the sake of not getting a warning about this function not returning anything in some paths.
+        IntColorIndex = GetClosestColorIndex(IntOpaque, Math.Min(IntLimit, Me.Colors.Count))
+        Pal_ClosestIndexCache(IntOpaque) = IntColorIndex
+        Return IntColorIndex
 
     End Function
 
+    ''' <summary>
+    ''' Finds the color which looks the most like the given color. Does not return the transparent color.
+    ''' </summary>
+    ''' <param name="IntArgb">Color</param>
+    ''' <param name="IntCount">Number of colors in the palette to consider</param>
+    ''' <remarks>
+    ''' The human eye is more sensitive to green, and the sensitivity to red and blue depends on the amount of red.
+    ''' This weighted distance is known as "redmean". It is close to much more complex methods, and only needs whole numbers.
+    ''' </remarks>
+    Private Function GetClosestColorIndex(IntArgb As Integer, IntCount As Integer) As Integer
+
+        Dim ObjColor As System.Drawing.Color = System.Drawing.Color.FromArgb(IntArgb)
+        Dim IntBestIndex As Integer = -1
+        Dim IntBestDistance As Integer = Integer.MaxValue
+
+        For IntIndex As Integer = 1 To IntCount - 1
+
+            Dim ObjColorInPalette As System.Drawing.Color = Me.Colors(IntIndex)
+            Dim IntRed As Integer = CInt(ObjColor.R) - ObjColorInPalette.R
+            Dim IntGreen As Integer = CInt(ObjColor.G) - ObjColorInPalette.G
+            Dim IntBlue As Integer = CInt(ObjColor.B) - ObjColorInPalette.B
+            Dim IntRedMean As Integer = (CInt(ObjColor.R) + ObjColorInPalette.R) \ 2
+
+            Dim IntDistance As Integer = (512 + IntRedMean) * IntRed * IntRed + 1024 * IntGreen * IntGreen + (767 - IntRedMean) * IntBlue * IntBlue
+
+            If IntDistance < IntBestDistance Then
+                IntBestDistance = IntDistance
+                IntBestIndex = IntIndex
+            End If
+
+        Next
+
+        If IntBestIndex = -1 Then
+            Throw New ZTStudioFileFormatException(Me.GetType().FullName, "GetColorIndex", New InvalidOperationException("The color palette '" & Me.FileName & "' has no usable colors."))
+        End If
+
+        Return IntBestIndex
+
+    End Function
 
     ''' <summary>
     ''' Writes the color palette to the specified filename.
     ''' </summary>
     ''' <param name="StrFileName">Destination filename. Must be specified.</param>
     ''' <param name="BlnOverwrite">Overwrite the destination file.</param>
-    ''' <remarks>
-    ''' This sub always overwrites the destination file at this point.
-    ''' </remarks>
+    ''' <exception cref="ZTStudioFileFormatException">The file could not be written. An existing file did not change.</exception>
     Public Sub WritePal(StrFileName As String, BlnOverwrite As Boolean)
 
         Try
 
-        ' This check is redundant as of now (24th of August 2019), but could be re-implemented in the future.
-        If File.Exists(StrFileName) = True And BlnOverwrite = False Then
-            MdlZTStudio.HandledError(Me.GetType().FullName, "WritePal", "Can not overwrite the color palette file '" & StrFileName & "'.", True, ObjCategory:=ZTStudioErrorCategory.FileFormat)
+            If BlnOverwrite = False AndAlso File.Exists(StrFileName) = True Then
+                Throw New IOException("There is already a color palette '" & StrFileName & "'.")
+            End If
+            If Me.Colors.Count > IntMaxPaletteColors Then
+                Throw New InvalidOperationException("The color palette has " & Me.Colors.Count & " colors, while the maximum is " & IntMaxPaletteColors & ".")
+            End If
 
-        End If
+            Dim LstBytes As New Generic.List(Of Byte)(4 + Me.Colors.Count * 4)
+            MdlFormat.AddInt32(LstBytes, Me.Colors.Count)
 
-        Me.FileName = StrFileName
-
-        MdlZTStudio.Trace(Me.GetType().FullName, "WritePal", "Writing color palette of " & Me.Colors.Count & " colors to " & Me.FileName)
-
-        Dim LstOutputHexValues As New List(Of String) ' output hex
-        Dim IntX As Integer ' used to loop through the colors
-
-        ' Start with the number of colors to process.
-        ' Uses ReverseHex() for consistency with how every other multi-byte value is byte-swapped
-        ' elsewhere in the codebase (e.g. ClsFrame's offsets), instead of legacy Strings.Left/Right.
-        With LstOutputHexValues
-            Dim ArrColorCountHex As String() = Strings.Split(Me.Colors.Count.ToString("X4").ReverseHex(), " ")
-            .Add(ArrColorCountHex(0), False)
-            .Add(ArrColorCountHex(1), False)
-            .Add("00", False)
-            .Add("00", False)
-
-        End With
-
-        For IntX = 0 To (Me.Colors.Count - 1)
-
-            With LstOutputHexValues
-                .Add(Me.Colors(IntX).R.ToString("X2"), False)
-                .Add(Me.Colors(IntX).G.ToString("X2"), False)
-                .Add(Me.Colors(IntX).B.ToString("X2"), False)
+            For IntIndex As Integer = 0 To Me.Colors.Count - 1
+                LstBytes.Add(Me.Colors(IntIndex).R)
+                LstBytes.Add(Me.Colors(IntIndex).G)
+                LstBytes.Add(Me.Colors(IntIndex).B)
 
                 ' Only the first color is transparent (00), all others are opaque (FF)
-                If IntX = 0 Then
-                    .Add("00", False)
-                Else
-                    .Add("FF", False)
-                End If
-
-            End With
-
-        Next
-
-        ' FileMode.Create (not OpenOrCreate): OpenOrCreate preserves an existing file's original
-        ' length, so writing a palette with fewer colors than whatever was previously saved at this
-        ' path would have left trailing garbage bytes after the new content - which ReadPal()'s
-        ' declared-count-vs-actual-length check (see issue #42) would then flag as a truncated/
-        ' corrupt file on the next read. Create always overwrites the file at its new length. The
-        ' file handle is also now reliably closed via Using even if WriteByte() throws partway through.
-        Using ObjFileStream As New FileStream(StrFileName, FileMode.Create, FileAccess.Write)
-            For Each StrHexValue As String In LstOutputHexValues
-                ObjFileStream.WriteByte(CByte("&H" & StrHexValue))
+                LstBytes.Add(If(IntIndex = 0, CByte(0), CByte(255)))
             Next
-        End Using
 
-        MdlZTStudio.Trace(Me.GetType().FullName, "WritePal", "Finished writing .pal file")
+            MdlFormat.WriteFile(StrFileName, LstBytes.ToArray())
+
+            Me.FileName = StrFileName
+            Pal_FileVersion = GetFileVersion(StrFileName)
+            Pal_HasAddedColors = False
 
         Catch ex As Exception
-            MdlZTStudio.UnhandledError(Me.GetType().FullName, "WritePal", ex, True, ZTStudioErrorCategory.FileFormat)
+            Throw New ZTStudioFileFormatException(Me.GetType().FullName, "WritePal", ex)
         End Try
 
     End Sub
@@ -576,74 +730,23 @@ Public Class ClsPalette
     ''' <param name="StrFileName">Source file name</param>
     Sub ImportFromPNG(StrFileName As String)
 
-        Try
+        Dim LstColors As New Generic.List(Of System.Drawing.Color)
 
-        Dim BmpSource As ClsDirectBitmap
         Using BmpSourceTemp As Bitmap = Bitmap.FromFile(StrFileName)
-            BmpSource = New ClsDirectBitmap(BmpSourceTemp)
+            Using BmpSource As New ClsDirectBitmap(BmpSourceTemp)
+                ' Row by row
+                For Each IntArgb As Integer In BmpSource.Bits
+                    LstColors.Add(System.Drawing.Color.FromArgb(IntArgb))
+                Next
+            End Using
         End Using
 
-        MdlZTStudio.Trace(Me.GetType().FullName, "ImportFromPNG", "Importing color palette from .PNG: " & StrFileName)
-        MdlZTStudio.Trace(Me.GetType().FullName, "ImportFromPNG", "Forcefully add colors: " & Cfg_Palette_Import_PNG_Force_Add_Colors)
-
-        Dim IntX As Integer = 0 ' Used to process bitmap from left to right
-        Dim IntY As Integer = 0 ' Used to process bitmap from top to bottom
-
-        ' Clear current palette (please prevent redraws at this point)
-        Me.Colors.Clear(False)
-
-        ' Tracks colors already added during this import, so "is this a duplicate" is an O(1) lookup
-        ' instead of an O(n) Me.Colors.IndexOf() scan repeated for every pixel.
-        Dim SetSeenColors As New HashSet(Of System.Drawing.Color)
-
-        ' Row by row. ClsDirectBitmap.GetPixel() (used above, instead of the source Bitmap's own
-        ' GetPixel()) is a fast array-index read rather than GDI+'s per-call lock/unlock, and is only
-        ' read once per pixel here instead of twice (previously called once for the duplicate check
-        ' and again to add it).
-        While IntY < BmpSource.Height
-
-            While IntX < BmpSource.Width
-
-                ' Do not add duplicate colors, e.g. transparent stuff etc; UNLESS it's forced (= a user setting)
-                ' Use case: After recoloring, some colors are suddenly identical (especially after they're made brighter or darker).
-                ' Keep in mind that the graphics still refer to the original indexes of their colors.
-                ' Adding duplicate colors in that case causes least problems.
-
-                Dim ObjColor As System.Drawing.Color = BmpSource.GetPixel(IntX, IntY)
-
-                ' Color is unknown or it's forcefully added
-                If SetSeenColors.Contains(ObjColor) = False Or Cfg_Palette_Import_PNG_Force_Add_Colors = 1 Then
-                    Me.Colors.Add(ObjColor, False)
-                    SetSeenColors.Add(ObjColor)
-                End If
-
-                IntX += 1
-
-            End While
-
-            ' Reset and start next line
-            IntX = 0
-            IntY += 1
-
+        ' ExportToPNG() leaves the last pixels transparent if there are less than 256 colors
+        While LstColors.Count > 1 AndAlso LstColors(LstColors.Count - 1).A = 0
+            LstColors.RemoveAt(LstColors.Count - 1)
         End While
 
-        ' There's actually two possibilities here.
-        ' Either regenerate the list of hex values for each frame in the parent graphic, since colors might have switched places.
-        ' Or regenerate the image, since it might just be a recolor (relying on this option for now)
-        If IsNothing(Me.Parent) = False Then
-            For Each ObjFrame As ClsFrame In Me.Parent.Frames
-                ObjFrame.CoreImageBitmap = Nothing
-                ObjFrame.GetCoreImageBitmap()
-            Next
-        End If
-
-        MdlZTStudio.Trace(Me.GetType().FullName, "ImportFromPNG", "Finished importing color palette from .PNG")
-
-        Catch ex As Exception
-            ' Was previously mislabeled as "ImportFromGPL" here (copy-paste artifact), which made
-            ' log entries for a failed .PNG palette import misleading.
-            MdlZTStudio.UnhandledError(Me.GetType().FullName, "ImportFromPNG", ex, True, ZTStudioErrorCategory.FileFormat)
-        End Try
+        Me.ImportColors(LstColors, StrFileName)
 
     End Sub
 
@@ -657,8 +760,6 @@ Public Class ClsPalette
     ''' <param name="StrFileName">Source filename</param>
     Sub ImportFromGIMPPalette(StrFileName As String)
 
-        Try
-
         ' Typical file contents of a .GPL file:
 
         ' GIMP Palette
@@ -669,66 +770,77 @@ Public Class ClsPalette
         ' <line for each color>
         ' 254 255 252	#254
 
-        Dim StrTextLine As String = ""
-        Dim IntLine As Integer = 1 ' Keep in mind, started line numbering, so starting from 1 !
+        Dim LstColors As New Generic.List(Of System.Drawing.Color)
 
-        ' Clear current palette (please prevent redraws at this point)
-        Me.Colors.Clear(False)
+        ' The number of lines before the first color depends on the version of GIMP. Only lines with colors start with 3 numbers.
+        For Each StrTextLine As String In File.ReadAllLines(StrFileName)
 
-        ' Read file. Wrapped in a Using block so the file handle is always released,
-        ' even if a malformed line throws partway through.
-        Using ObjReader As New System.IO.StreamReader(StrFileName)
+            Dim ObjMatch As System.Text.RegularExpressions.Match = System.Text.RegularExpressions.Regex.Match(StrTextLine, "^\s*(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(\s|$)")
 
-            Do While ObjReader.Peek() <> -1
+            If ObjMatch.Success = True Then
+                LstColors.Add(System.Drawing.Color.FromArgb(CInt(ObjMatch.Groups(1).Value), CInt(ObjMatch.Groups(2).Value), CInt(ObjMatch.Groups(3).Value)))
+            End If
 
-                StrTextLine = ObjReader.ReadLine()
+        Next
 
-                ' Remove double white spaces etc
-                StrTextLine = Strings.Trim(System.Text.RegularExpressions.Regex.Replace(StrTextLine, "\s+", " "))
-
-                ' Ignore the first few lines of the GPL file (5 in that GIMP version) AND the transparent color
-                If IntLine = 5 And StrTextLine <> "" Then
-                    ' The GetColorIndex() method would add a transparent color if called.
-                    ' Transparent color must be added manually, without looking up.
-                    Me.Colors.Add(System.Drawing.Color.FromArgb(Split(StrTextLine, " ")(0), Split(StrTextLine, " ")(1), Split(StrTextLine, " ")(2)))
-
-                ElseIf IntLine > 5 And StrTextLine <> "" Then
-
-                    ' Add to this color palette. Using GetColorIndex(color, True), it will prevent duplicates.
-                    Me.GetColorIndex(System.Drawing.Color.FromArgb(Split(StrTextLine, " ")(0), Split(StrTextLine, " ")(1), Split(StrTextLine, " ")(2)), True)
-
-                End If
-
-                ' Next
-                IntLine += 1
-
-            Loop
-
-        End Using
-
-        ' There's actually two possibilities here.
-        ' Either regenerate the list of hex values for each frame in the parent graphic, since colors might have switched places.
-        ' Or regenerate the image, since it might just be a recolor (relying on this option for now)
-        If IsNothing(Me.Parent) = False Then
-            For Each ObjFrame As ClsFrame In Me.Parent.Frames
-                ObjFrame.CoreImageBitmap = Nothing
-                ObjFrame.GetCoreImageBitmap()
-            Next
-        End If
-
-        MdlZTStudio.Trace(Me.GetType().FullName, "ImportFromGIMPPalette", "Finished importing color palette from .GPL")
-
-        Catch ex As Exception
-            ' Was previously mislabeled as "ImportFromGPL" here (copy-paste artifact from ImportFromPNG's
-            ' catch block), which made log entries for a failed .GPL import misleading.
-            MdlZTStudio.UnhandledError(Me.GetType().FullName, "ImportFromGIMPPalette", ex, True, ZTStudioErrorCategory.FileFormat)
-        End Try
+        Me.ImportColors(LstColors, StrFileName)
 
     End Sub
 
+    ''' <summary>
+    ''' Replaces all colors in this palette by the colors of another palette. Changes nothing if the new colors can not be used.
+    ''' </summary>
+    ''' <param name="LstSourceColors">New colors</param>
+    ''' <param name="StrFileName">Source file name, to mention in errors</param>
+    Private Sub ImportColors(LstSourceColors As Generic.List(Of System.Drawing.Color), StrFileName As String)
 
+        Dim LstColors As New List(Of System.Drawing.Color)
+        Dim SetSeenColors As New HashSet(Of Integer)
 
+        For Each ObjColor As System.Drawing.Color In LstSourceColors
 
+            ' Do not add duplicate colors, e.g. transparent stuff etc; UNLESS it's forced (= a user setting)
+            ' Use case: After recoloring, some colors are suddenly identical (especially after they're made brighter or darker).
+            ' Keep in mind that the graphics still refer to the original indexes of their colors.
+            ' Adding duplicate colors in that case causes least problems.
+            If SetSeenColors.Add(ObjColor.ToArgb()) = True Or Cfg_Palette_Import_PNG_Force_Add_Colors = 1 Then
+                LstColors.Add(ObjColor, False)
+            End If
+
+        Next
+
+        Dim StrProblem As String = vbNullString
+
+        If LstColors.Count = 0 Then
+            StrProblem = "it has no colors"
+        ElseIf LstColors.Count > IntMaxPaletteColors Then
+            StrProblem = "it has " & LstColors.Count & " colors, while the maximum is " & IntMaxPaletteColors
+        ElseIf IsNothing(Me.Parent) = False Then
+
+            Dim IntHighestIndex As Integer = 0
+            For Each ObjFrame As ClsFrame In Me.Parent.Frames
+                IntHighestIndex = Math.Max(IntHighestIndex, ObjFrame.GetHighestColorIndex())
+            Next
+
+            If IntHighestIndex >= LstColors.Count Then
+                StrProblem = "it has " & LstColors.Count & " colors, but the graphic uses color " & IntHighestIndex & "." & vbCrLf &
+                    "If some colors became identical after changing them, enable the setting to always add all colors"
+            End If
+
+        End If
+
+        If StrProblem <> vbNullString Then
+            Throw New ZTStudioFileFormatException(Me.GetType().FullName, "ImportColors", New InvalidDataException("The color palette '" & StrFileName & "' can not be used: " & StrProblem & "."))
+        End If
+
+        ' There's actually two possibilities here.
+        ' Either regenerate the bytes for each frame in the parent graphic, since colors might have switched places.
+        ' Or regenerate the image, since it might just be a recolor (relying on this option for now)
+        Me.Colors = LstColors
+        Pal_RecoloredColors.Clear()
+        Me.InvalidateColorIndexCache()
+        Me.ResetFrameBitmaps()
+
+    End Sub
 
 End Class
-

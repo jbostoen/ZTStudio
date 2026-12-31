@@ -24,13 +24,6 @@ Public Class FrmMain
             EditorFrame = New ClsFrame(EditorGraphic)
             EditorGraphic.Frames.Add(EditorFrame)
 
-            ' Starting with an empty canvas
-            MdlSettings.BMEmpty = New ClsDirectBitmap(Cfg_Grid_NumPixels * 2, Cfg_Grid_NumPixels * 2)
-            With PicBox
-                .Width = Cfg_grid_numPixels * 2
-                .Height = Cfg_grid_numPixels * 2
-            End With
-
             ' Background color derived from settings (based on previously configured settings)
             PicBox.BackColor = Cfg_grid_BackGroundColor
 
@@ -40,20 +33,11 @@ Public Class FrmMain
             TsbFrame_OffsetAll.Checked = (Cfg_editor_rotFix_individualFrame = 1)
 
             ' ZT1 Default color palettes
-            ' strPathBuildingColorPals
+            Me.UpdatePaletteMenus()
+            Me.CreateToolsMenu()
 
-            Dim LstColorpalettes As IO.FileInfo()
-            LstColorpalettes = New IO.DirectoryInfo(Cfg_path_ColorPals8).GetFiles()
-
-            ' List all files found in the directory with 8-color palettes.
-            ' Built as an array and added via AddRange() in one call, instead of one .Add() per
-            ' item (each of which can trigger its own layout pass on the dropdown).
-            TsbOpenPalBldg8.DropDownItems.AddRange(LstColorpalettes.Select(Function(f) New ToolStripMenuItem(f.Name)).ToArray())
-
-            LstColorpalettes = New IO.DirectoryInfo(Cfg_path_ColorPals16).GetFiles()
-
-            ' List all files found in the directory with 16-color palettes
-            TsbOpenPalBldg16.DropDownItems.AddRange(LstColorpalettes.Select(Function(f) New ToolStripMenuItem(f.Name)).ToArray())
+            ' Shows the grid
+            MdlZTStudioUI.UpdatePreview(True, True, 0)
 
             ' Update Explorer Panel to show folder structure of root folder
             MdlZTStudioUI.UpdateExplorerPane()
@@ -62,9 +46,6 @@ Public Class FrmMain
             If File.Exists(Cfg_path_recentZT1) = True Then
                 MdlZTStudioUI.LoadGraphic(Cfg_path_recentZT1)
             End If
-
-            ' Make sure everything is finished. Needed?
-            Application.DoEvents()
 
         Catch ex As Exception
             ' The main form failed to initialize (e.g. a configured color palette folder is missing).
@@ -76,155 +57,17 @@ Public Class FrmMain
     End Sub
 
     ''' <summary>
-    ''' Handles mouse movements. Shows
-    ''' </summary>
-    ''' <param name="sender">Object</param>
-    ''' <param name="e">MouseEventArgs</param>
-    Private Sub PicBox_MouseMove(sender As Object, e As MouseEventArgs) Handles PicBox.MouseMove
-
-        Try
-
-            ' Canvas is still entirely empty
-            If IsNothing(PicBox.Image) = True Then
-                MdlZTStudio.Trace(Me.GetType().FullName, "MouseMove", "Picture box empty")
-                Exit Sub
-            End If
-
-            ' Frame might have been just initiated
-            If IsNothing(EditorFrame.CoreImageBitmap) And IsNothing(EditorFrame.CoreImageHex) Then
-                MdlZTStudio.Trace(Me.GetType().FullName, "MouseMove", "EditorFrame has no CoreImageBitmap or CoreImageHex")
-                Exit Sub
-            End If
-
-            ' This is a bit of a dilemma.
-            ' If using PicBox.image, it also shows the grid color on hovering. Ignoring the grid color is a bad idea since the color may be present in the image too.
-            ' If just using editorFrame.GetImage(), it won't show colors of any background graphic (toy for Orang Utan).
-            ' Todo: combining them makes more sense but is more intensive. Should be cached somewhere.
-            ' Images_Combine(editorFrame.GetImage(), editorBgGraphic.getimage())
-            Dim BmTmp As Bitmap
-            BmTmp = PicBox.Image ' Used to be EditorFrame.GetImage()
-
-            ' Find out which pixel area matters within the PicBox
-            ' Offset compared to PicBox Left/Top
-            ' Keep in mind: BmTmp is NOT necessarily the entire PicBox (adjusts to window)
-            Dim IntOffsetX As Integer = (PicBox.Width - BmTmp.Width) / 2 ' Left = positive; right = negative
-            Dim IntOffsetY As Integer = (PicBox.Height - BmTmp.Height) / 2 ' Top = positive; bottom = negative
-
-            ' Guarded: this handler fires on every mouse move, and the string concatenation below
-            ' would otherwise run on every single call even when tracing is disabled (Trace() itself
-            ' only checks cfg_trace after its String arguments have already been built).
-            If cfg_trace = 1 Then
-                MdlZTStudio.Trace(Me.GetType().FullName, "MouseMove", "e.X = " & e.X & ", Y = " & e.Y)
-                MdlZTStudio.Trace(Me.GetType().FullName, "MouseMove", "Offset X = " & IntOffsetX & ", Y = " & IntOffsetY)
-                MdlZTStudio.Trace(Me.GetType().FullName, "MouseMove", "Bmp width = " & BmTmp.Width & ", Height = " & BmTmp.Height)
-            End If
-
-            If e.X > IntOffsetX And e.X < (BmTmp.Width + IntOffsetX) And e.Y > IntOffsetY And e.Y < (BmTmp.Height + IntOffsetY) Then
-
-                ' Image might be smaller, while PicBox appears larger due to background color.
-                Dim ObjColor As System.Drawing.Color = BmTmp.GetPixel(e.X - IntOffsetX, e.Y - IntOffsetY)
-
-                ' Alpha channel is not set to 0 (transparent). This check is still from when using BmpTmp = EditorFrame.GetImage()
-                ' Display color info
-                If ObjColor.A <> 0 Then
-
-                    LblColor.BackColor = ObjColor
-
-                    ' TryGetColorIndex() uses ClsPalette's O(1) cache instead of a linear List.IndexOf()
-                    ' scan - this handler fires on every mouse move, so avoiding a per-event O(n) scan
-                    ' over the palette matters. -1 (not found) is a legitimate result here (e.g. hovering
-                    ' a background/grid color not in the palette), shown as-is like IndexOf's -1 was.
-                    Dim IntColorIndexUnderCursor As Integer
-                    EditorGraphic.ColorPalette.TryGetColorIndex(ObjColor, IntColorIndexUnderCursor)
-
-                    LblColorDetails.Text = "" &
-                        "Coordinates: x: " & e.X - IntOffsetX & " , y: " & e.Y - IntOffsetY & vbCrLf &
-                        "RGB: " & ObjColor.R & "," & ObjColor.G & "," & ObjColor.B & vbCrLf &
-                        "Index in .pal file: # " & IntColorIndexUnderCursor & vbCrLf &
-                        "VB.Net: " & ObjColor.ToArgb()
-
-                Else
-
-                    ' Definitely just the background color.
-                    LblColor.BackColor = PicBox.BackColor
-                    LblColorDetails.Text = vbNullString
-
-                End If
-
-            Else
-
-                LblColor.BackColor = PicBox.BackColor
-                LblColorDetails.Text = vbNullString
-
-            End If
-
-        Catch ex As Exception
-            MdlZTStudio.UnhandledError(Me.GetType().FullName, "PicBox_MouseMove", ex, True)
-        End Try
-
-    End Sub
-
-    ''' <summary>
-    ''' This is unfinished, but it was meant to be a zoom function.
-    ''' </summary>
-    ''' <param name="sender">Object</param>
-    ''' <param name="e">MouseEventArgs</param>
-    Private Sub PicBox_MouseWheel(sender As Object, e As MouseEventArgs) Handles PicBox.MouseWheel
-
-        Debug.Print("Picbox Wheel")
-        Exit Sub
-
-        ' it should be the image, not the picbox!
-        If e.Delta <> 0 Then
-            If e.Delta <= 0 Then
-                If PicBox.Width < 500 Then
-                    Exit Sub 'minimum 500?
-                End If
-            Else
-                If PicBox.Width > 2000 Then
-                    Exit Sub 'maximum 2000?
-                End If
-            End If
-
-            PicBox.Width += CInt(PicBox.Width * e.Delta / 1000)
-            PicBox.Height += CInt(PicBox.Height * e.Delta / 1000)
-        End If
-
-    End Sub
-
-    ''' <summary>
-    ''' Handles value changes in frame slider control.
-    ''' </summary>
-    ''' <param name="sender">Object</param>
-    ''' <param name="e">EventArgs</param>
-    Private Sub TTbFrames_ValueChanged(sender As Object, e As EventArgs)
-
-        ' Update canvas. 
-        ' UI: update frame info; don't update button states
-        MdlZTStudioUI.UpdatePreview(True, False, TbFrames.Value - 1)
-
-    End Sub
-
-    ''' <summary>
     ''' If "play animation" has been checked, the timer updates the preview. Timer interval = graphic animation speed.
     ''' </summary>
     ''' <param name="sender">Object</param>
     ''' <param name="e">EventArgs</param>
     Private Sub TmrAnimation_Tick(sender As Object, e As EventArgs) Handles TmrAnimation.Tick
 
-        MdlZTStudio.Trace("TmrAnimation", "Tick", "Interval = " & TmrAnimation.Interval.ToString())
-
-        ' Reset if maximum value has already been reached
-        ' Else, show next frame
-        If (TbFrames.Value = TbFrames.Maximum) Then
-            TbFrames.Value = 1
-        Else
-            TbFrames.Value += 1
+        ' Reset if maximum value has already been reached. Else, show next frame.
+        ' The slider updates the preview.
+        If TbFrames.Maximum > 1 Then
+            TbFrames.Value = If(TbFrames.Value = TbFrames.Maximum, 1, TbFrames.Value + 1)
         End If
-
-        ' Update canvas.
-        ' UI: update frame info; don't update button states
-        MdlZTStudioUI.UpdatePreview(True, False, TbFrames.Value - 1)
 
     End Sub
 
@@ -238,11 +81,13 @@ Public Class FrmMain
 
         With DlgColor
             .Color = Cfg_Grid_BackGroundColor
-            .ShowDialog()
+
+            If .ShowDialog() <> DialogResult.OK Then
+                Exit Sub
+            End If
 
             ' Remember this color
             Cfg_Grid_BackGroundColor = .Color
-
 
         End With
 
@@ -250,7 +95,7 @@ Public Class FrmMain
         MdlConfig.Write()
 
         ' Update UI in preview
-        MdlZTStudioUI.UpdatePreview(False, False)
+        MdlZTStudioUI.UpdatePreview(False, True)
 
     End Sub
 
@@ -263,6 +108,10 @@ Public Class FrmMain
     ''' </summary>
     ''' <param name="StrRecentPath">A recently used file path, possibly empty/invalid.</param>
     Private Function GetInitialDirectory(StrRecentPath As String) As String
+
+        If Directory.Exists(StrRecentPath) = True Then
+            Return StrRecentPath
+        End If
 
         Try
             Dim StrDirectory As String = New FileInfo(StrRecentPath).Directory.FullName
@@ -295,24 +144,8 @@ Public Class FrmMain
                 .DefaultExt = ""
                 .Filter = "All files|*.*"
 
-                ' Default to path of last used graphic. New FileInfo(...) throws ArgumentException if
-                ' Cfg_Path_RecentZT1 is empty or otherwise not a valid path (e.g. first run, nothing
-                ' opened yet) - caught below instead of crashing the whole click handler.
-                .InitialDirectory = New FileInfo(Cfg_Path_RecentZT1).Directory.FullName
-
-                ' If that path doesn't exist: attempt fallback to default game locations on x86 and x64 systems
-                If DlgOpen.InitialDirectory = vbNullString Or System.IO.Directory.Exists(DlgOpen.InitialDirectory) = False Then
-                    If System.IO.Directory.Exists(Cfg_Path_Root) Then
-                        MdlZTStudio.Trace(Me.GetType().FullName, "TsbZT1Open_Click", "Open ZT1 file dialog. Fallback to root: " & Cfg_Path_Root)
-                        .InitialDirectory = Cfg_Path_Root
-                    ElseIf System.IO.Directory.Exists("C:\Program Files (x86)\Microsoft Games\Zoo Tycoon") Then
-                        MdlZTStudio.Trace(Me.GetType().FullName, "TsbZT1Open_Click", "Open ZT1 file dialog. Fallback to Program Files (x86)")
-                        .InitialDirectory = "C:\Program Files (x86)\Microsoft Games\Zoo Tycoon"
-                    ElseIf System.IO.Directory.Exists("C:\Program Files\Microsoft Games\Zoo Tycoon") Then
-                        MdlZTStudio.Trace(Me.GetType().FullName, "TsbZT1Open_Click", "Open ZT1 file dialog. Fallback to Program Files")
-                        .InitialDirectory = "C:\Program Files\Microsoft Games\Zoo Tycoon"
-                    End If
-                End If
+                .FileName = ""
+                .InitialDirectory = GetInitialDirectory(Cfg_Path_RecentZT1)
 
                 ' User did NOT cancel
                 If .ShowDialog() <> Windows.Forms.DialogResult.Cancel Then
@@ -325,7 +158,7 @@ Public Class FrmMain
             End With
 
         Catch ex As Exception
-            MdlZTStudio.HandledError(Me.GetType().FullName, "TsbZT1Open_Click", "Could not open the ""Open ZT1 Graphic"" dialog: " & ex.Message, False, ex)
+            MdlZTStudio.HandledError(Me.GetType().FullName, "TsbZT1Open_Click", "Could not open the ZT1 Graphic.", False, ex)
         End Try
 
     End Sub
@@ -337,14 +170,13 @@ Public Class FrmMain
     ''' <param name="e">EventArgs</param>
     Private Sub TbFrames_ValueChanged(sender As Object, e As EventArgs) Handles TbFrames.ValueChanged
 
-        ' Update current editor frame value
-        ' Do this before anything else or offsets might appear incorrectly!
-        EditorFrame = EditorGraphic.Frames(TbFrames.Value - 1)
+        ' The preview is already being updated
+        If MdlZTStudioUI.BlnUpdatingSlider = True Then
+            Exit Sub
+        End If
 
-        ' Sometimes called because of buttons changing the TbFrames value (increase, decrease)
-        ' Update preview in UI
-        ' Frame info should also be updated at this point
-        MdlZTStudioUI.UpdatePreview(True, True, TbFrames.Value - 1)
+        ' Buttons don't need to be updated for each step of an animation
+        MdlZTStudioUI.UpdatePreview(True, Not TmrAnimation.Enabled, TbFrames.Value - 1)
 
     End Sub
 
@@ -398,7 +230,7 @@ Public Class FrmMain
             .Filter = "PNG files (*.png)|*.png|All files|*.*"
 
             ' Suggest path based on most recently saved PNG
-            .InitialDirectory = System.IO.Path.GetDirectoryName(Cfg_Path_RecentPNG)
+            .InitialDirectory = GetInitialDirectory(Cfg_Path_RecentPNG)
 
             ' User did not cancel? Then save.
             If .ShowDialog() <> Windows.Forms.DialogResult.Cancel Then
@@ -432,7 +264,7 @@ Public Class FrmMain
             .Filter = "ZT1 Color Palette files (*.pal)|*.pal|All files|*.*"
 
             ' Set directory by default to where a ZT1 Graphic was last opened
-            .InitialDirectory = System.IO.Path.GetDirectoryName(Cfg_Path_RecentZT1)
+            .InitialDirectory = GetInitialDirectory(Cfg_Path_RecentZT1)
 
             ' If the user didn't press cancel, load palette.
             If .ShowDialog() <> Windows.Forms.DialogResult.Cancel Then
@@ -517,67 +349,26 @@ Public Class FrmMain
             .DefaultExt = ""
             .Filter = "All files|*.*"
 
-            If Directory.Exists(New System.IO.FileInfo(Cfg_Path_RecentZT1).Directory.FullName) = False Then
-
-                ' If this directory does not exist, try default game directory on x86 and x64 systems
-                If System.IO.Directory.Exists("C:\Program Files\Microsoft Games\Zoo Tycoon") Then
-                    .InitialDirectory = "C:\Program Files\Microsoft Games\Zoo Tycoon"
-                ElseIf System.IO.Directory.Exists("C:\Program Files (x86)\Microsoft Games\Zoo Tycoon") Then
-                    .InitialDirectory = "C:\Program Files (x86)\Microsoft Games\Zoo Tycoon"
-                End If
-
-            Else
-
-                ' As for initial directory, use the one from the last picked ZT1 Graphic
-                .InitialDirectory = New System.IO.FileInfo(Cfg_Path_RecentZT1).Directory.FullName
-
-            End If
+            .FileName = ""
+            .InitialDirectory = GetInitialDirectory(Cfg_Path_RecentZT1)
 
             ' If user didn't cancel, load background graphic.
-            If .ShowDialog() <> Windows.Forms.DialogResult.Cancel Then
+            If .ShowDialog() <> Windows.Forms.DialogResult.Cancel AndAlso MdlZTStudioUI.CanOpenGraphic(.FileName) = True Then
 
-                If System.IO.File.Exists(DlgOpen.FileName) = True Then
+                ' Add background graphic. It's not remembered as the last used graphic, since that one is opened at the next start.
+                Dim ObjGraphic As New ClsGraphic(Nothing)
+                ObjGraphic.Read(.FileName)
+                EditorBgGraphic = ObjGraphic
 
-                    If Path.GetExtension(DlgOpen.FileName) <> vbNullString Then
-
-                        ' The file path has an extension.
-                        ' So it's not a ZT1 Graphic
-                        Dim StrMessage As String =
-                               "You selected a file with the extension '" & Path.GetExtension(DlgOpen.FileName) & "'." & vbCrLf &
-                               "With ZT1 graphic, we mean a ZT1 graphics file without extension."
-
-                        MdlZTStudio.HandledError(Me.GetType().FullName, "TsbPreview_BGGraphic_Click", StrMessage, False)
-
-                    Else
-
-                        ' Add background graphic
-                        EditorBgGraphic.Read(DlgOpen.FileName)
-
-                        ' Update preview. No need to update frame info, button states (GUI)
-                        MdlZTStudioUI.UpdatePreview(False, False)
-
-                        ' Remember this graphic as last selected
-                        Cfg_Path_RecentZT1 = DlgOpen.FileName
-                        MdlConfig.Write()
-
-                    End If
-                Else
-
-                    ' File does not exist (for some reason)
-                    MdlZTStudio.HandledError(Me.GetType().FullName, "TsbPreview_BGGraphic_Click", "File does not exist.", False)
-
-                End If
+                ' Update preview. No need to update frame info, button states (GUI)
+                MdlZTStudioUI.UpdatePreview(False, False)
 
             End If
-
 
         End With
 
         Catch ex As Exception
-            ' New FileInfo(Cfg_Path_RecentZT1) above throws ArgumentException if Cfg_Path_RecentZT1
-            ' is empty/invalid (e.g. nothing opened yet this session) - caught here instead of
-            ' crashing the click handler.
-            MdlZTStudio.HandledError(Me.GetType().FullName, "TsbPreview_BGGraphic_Click", "Could not open the background graphic dialog: " & ex.Message, False, ex)
+            MdlZTStudio.HandledError(Me.GetType().FullName, "TsbPreview_BGGraphic_Click", "Could not open the background graphic.", False, ex)
         End Try
 
     End Sub
@@ -590,20 +381,9 @@ Public Class FrmMain
     ''' <param name="e">EventArgs</param>
     Private Sub TsbFrame_Add_Click(sender As Object, e As EventArgs) Handles TsbFrame_Add.Click
 
-        Try
-
-            ' New ClsFrame
-            Dim ObjFrame As New ClsFrame(EditorGraphic)
-
-            ' Add it to the list of frames (after the currently displayed one)
-            EditorGraphic.Frames.Insert(TbFrames.Value, ObjFrame)
-
-            ' Update preview. Update frame info and other GUI elements (button states, offsets, ...)
-            MdlZTStudioUI.UpdatePreview(True, True, TbFrames.Value)
-
-        Catch ex As Exception
-            MdlZTStudio.UnhandledError(Me.GetType().FullName, "TsbFrame_Add_Click", ex, True)
-        End Try
+        ' Add a new frame after the currently displayed one, and select it
+        EditorGraphic.Frames.Insert(TbFrames.Value, New ClsFrame(EditorGraphic))
+        MdlZTStudioUI.UpdatePreview(True, True, TbFrames.Value)
 
     End Sub
 
@@ -615,13 +395,14 @@ Public Class FrmMain
     ''' <param name="e">EventArgs</param>
     Private Sub TsbFrame_Delete_Click(sender As Object, e As EventArgs) Handles TsbFrame_Delete.Click
 
-        ' Remove the frame. RemoveAt()'s optional UI-refresh callback now defaults to False (issue
-        ' #62) - not needed here anyway, since UpdatePreview() below already does the real refresh.
+        ' At least one frame is needed, in addition to the background frame
+        If EditorGraphic.Frames.Count - EditorGraphic.HasBackgroundFrame <= 1 Then
+            Exit Sub
+        End If
+
+        ' If it was the last frame, the previous one is selected
         EditorGraphic.Frames.RemoveAt(TbFrames.Value - 1)
-
-        ' Update preview. Update frame info and other GUI elements (button states, offsets, ...)
         MdlZTStudioUI.UpdatePreview(True, True, TbFrames.Value - 1)
-
 
     End Sub
 
@@ -633,16 +414,12 @@ Public Class FrmMain
     Private Sub TsbFrame_IndexIncrease_Click(sender As Object, e As EventArgs) Handles TsbFrame_IndexIncrease.Click
 
         ' Change handled in slider control (will trigger GUI and frameinfo updates)
-        TbFrames.Value += 1
+        If TbFrames.Value < TbFrames.Maximum Then
+            TbFrames.Value += 1
+        End If
 
     End Sub
 
-
-    ''' <summary>
-    ''' Handles toolbar button click to move the frame contents up
-    ''' </summary>
-    ''' <param name="sender">Object</param>
-    ''' <param name="e">MouseEventArgs</param>
     ''' <summary>
     ''' Shared by the four TsbFrame_Offset{Up,Down,Left,Right}_MouseDown handlers below, which
     ''' previously each repeated the same "right-click = fast nudge, otherwise a single pixel"
@@ -663,6 +440,11 @@ Public Class FrmMain
 
     End Sub
 
+    ''' <summary>
+    ''' Handles toolbar button click to move the frame contents up
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">MouseEventArgs</param>
     Private Sub TsbFrame_OffsetUp_MouseDown(sender As Object, e As MouseEventArgs) Handles TsbFrame_OffsetUp.MouseDown
         NudgeFrameOffset(e, New Point(0, 1), New Point(0, 16))
     End Sub
@@ -704,19 +486,8 @@ Public Class FrmMain
         ' Toggle between 0 and 1.
         EditorGraphic.HasBackgroundFrame = CByte(1 - EditorGraphic.HasBackgroundFrame)
 
-        ' Quick fix: on change, revert to frame 1.
-        Dim IntFrameNumber As Integer = EditorGraphic.Frames.IndexOf(EditorFrame)
-
-        ' Was displaying last frame?
-        If (IntFrameNumber = EditorGraphic.Frames.Count - 1) Then
-            ' Show first one instead
-            MdlZTStudioUI.UpdatePreview(True, True, 0)
-        Else
-            ' Update current frame
-            MdlZTStudioUI.UpdatePreview(True, True)
-        End If
-
-
+        ' The background frame can not be selected. If it was visible, the previous frame is shown.
+        MdlZTStudioUI.UpdatePreview(True, True)
 
     End Sub
 
@@ -728,7 +499,9 @@ Public Class FrmMain
     Private Sub TsbFrame_IndexDecrease_Click(sender As Object, e As EventArgs) Handles TsbFrame_IndexDecrease.Click
 
         ' Change handled in slider control (will trigger GUI and frameinfo updates)
-        TbFrames.Value -= 1
+        If TbFrames.Value > TbFrames.Minimum Then
+            TbFrames.Value -= 1
+        End If
 
     End Sub
 
@@ -740,9 +513,7 @@ Public Class FrmMain
     ''' <param name="e">EventArgs</param>
     Private Sub TsbDelete_PNG_Click(sender As Object, e As EventArgs) Handles TsbDelete_PNG.Click
 
-        ' Clean up files is generic, hence the specific messagebox needs to be shown here
-        MdlTasks.CleanUpFiles(Cfg_Path_Root, ".png")
-        MdlZTStudio.InfoBox("MdlTasks", "CleanUpFiles", "Deleted all .PNG files in the root folder.")
+        Me.DeleteFiles("PNG files", MdlBatch.FindFiles(Cfg_Path_Root, ".png"))
 
     End Sub
 
@@ -753,11 +524,11 @@ Public Class FrmMain
     ''' <param name="e">EventArgs</param>
     Private Sub TsbDelete_ZT1Files_Click(sender As Object, e As EventArgs) Handles TsbDelete_ZT1Files.Click
 
-        ' Cleanup ZT1 Graphics and color palettes
-        MdlTasks.CleanUpFiles(Cfg_Path_Root, "")
-        MdlTasks.CleanUpFiles(Cfg_Path_Root, ".pal")
-        MdlTasks.CleanUpFiles(Cfg_Path_Root, ".ani")
-        MdlZTStudio.InfoBox("MdlTasks", "CleanUpFiles", "Deleted all ZT1 Graphic files (including .ani and .pal) in the root folder.")
+        ' Cleanup ZT1 Graphics, color palettes and .ani files
+        Dim LstFiles As Generic.List(Of String) = MdlBatch.FindGraphics(Cfg_Path_Root)
+        LstFiles.AddRange(MdlBatch.FindFiles(Cfg_Path_Root, ".pal"))
+        LstFiles.AddRange(MdlBatch.FindFiles(Cfg_Path_Root, ".ani"))
+        Me.DeleteFiles("ZT1 Graphics, color palettes and .ani files", LstFiles)
 
     End Sub
 
@@ -829,12 +600,13 @@ Public Class FrmMain
         End If
 
 
-        If e.Button = Windows.Forms.MouseButtons.Right Then
+        If e.Button = Windows.Forms.MouseButtons.Right And e.RowIndex > -1 Then
 
             ' Which options to move the color up, down or to the end are enabled?
-            mnuPal_MoveDown.Visible = (e.RowIndex <> DgvPaletteMain.Rows.Count - 1)
-            mnuPal_MoveEnd.Visible = (e.RowIndex <> DgvPaletteMain.Rows.Count - 1)
-            mnuPal_MoveUp.Visible = (e.RowIndex <> 0)
+            ' The transparent color always has index 0.
+            mnuPal_MoveDown.Visible = (e.RowIndex > 0 And e.RowIndex < DgvPaletteMain.Rows.Count - 1)
+            mnuPal_MoveEnd.Visible = (e.RowIndex > 0 And e.RowIndex < DgvPaletteMain.Rows.Count - 1)
+            mnuPal_MoveUp.Visible = (e.RowIndex > 1)
 
             ' Display menu
             MnuPal.Show(Cursor.Position)
@@ -919,13 +691,8 @@ Public Class FrmMain
             ' Add the frame after the existing one(s)
             EditorGraphic.Frames.Insert(TbFrames.Value, ObjFrame)
 
-            ' not sure if this is right if an extra frame is applied?
-            TbFrames.Maximum = EditorGraphic.Frames.Count - EditorGraphic.HasBackgroundFrame
-
-            TbFrames.Value += 1
-
             ' Update current preview. Update frame info (offsets), GUI (button states, counts etc)
-            MdlZTStudioUI.UpdatePreview(True, True, TbFrames.Value - 1)
+            MdlZTStudioUI.UpdatePreview(True, True, TbFrames.Value)
 
         End If
 
@@ -961,9 +728,6 @@ Public Class FrmMain
 
                         ' Show main color palette (new colors may have been added)
                         EditorFrame.Parent.ColorPalette.FillPaletteGrid(DgvPaletteMain)
-
-                        ' Not sure why we had this. It's the color palette of the background graphic.
-                        'editorBgGraphic.colorPalette.fillPaletteGrid(dgvPaletteMain)
 
                         ' Remember
                         Cfg_Path_RecentPNG = New System.IO.FileInfo(DlgOpen.FileName).Directory.FullName
@@ -1104,8 +868,8 @@ Public Class FrmMain
                 ' Forcefully add colors (some might be the same, after a recolor)
                 EditorGraphic.ColorPalette.ImportFromGIMPPalette(DlgOpen.FileName)
 
-                ' Update color list on the right
-                EditorGraphic.ColorPalette.FillPaletteGrid(DgvPaletteMain)
+                ' Update color list on the right and the preview
+                MdlColorPalette.UpdateMainWindow()
 
             End If
 
@@ -1142,9 +906,7 @@ Public Class FrmMain
 
         ' Update/reset color palette
         EditorGraphic.ColorPalette.FillPaletteGrid(DgvPaletteMain)
-
-        ' This is the only (or one of the few) cases where frame reset happens:
-        TbFrames.Value = 1
+        Me.WatchGraphic()
 
         ' Update preview
         MdlZTStudioUI.UpdatePreview(True, True, 0)
@@ -1170,8 +932,7 @@ Public Class FrmMain
             If File.Exists(EditorGraphic.FileName) = True Then
 
                 ' Save graphic (existing graphic, overwrite)
-                MdlTasks.SaveGraphic(EditorGraphic.FileName)
-                MdlConfig.Write()
+                Me.SaveGraphic(EditorGraphic.FileName)
 
                 'No need to continue
                 Exit Sub
@@ -1200,7 +961,9 @@ Public Class FrmMain
 
                 End If
 
-                MdlTasks.SaveGraphic(DlgSave.FileName)
+                If Me.SaveGraphic(DlgSave.FileName) = False Then
+                    Exit Sub
+                End If
 
                 ' Remember
                 Cfg_Path_RecentZT1 = DlgSave.FileName
@@ -1210,7 +973,10 @@ Public Class FrmMain
                 DlgOpen.FileName = DlgSave.FileName
 
                 ' Might be a new file, so update root folder and select this.
-                MdlZTStudioUI.UpdateExplorerPane()
+                If MdlZTStudioUI.SelectInExplorerPane(DlgSave.FileName) = False Then
+                    MdlZTStudioUI.UpdateExplorerPane()
+                    MdlZTStudioUI.SelectInExplorerPane(DlgSave.FileName)
+                End If
 
             End If
 
@@ -1227,10 +993,13 @@ Public Class FrmMain
     ''' <param name="e">MouseEventArgs</param>
     Private Sub ChkPlayAnimation_CheckedChanged(sender As Object, e As EventArgs) Handles ChkPlayAnimation.CheckedChanged
 
-        ' Set timer to the specified graphic's animationspeed
-        ' Enable/disable timer
-        TmrAnimation.Interval = EditorGraphic.AnimationSpeed
+        ' The timer follows the animation speed of the graphic, see UpdateAnimationInterval()
         TmrAnimation.Enabled = ChkPlayAnimation.Checked
+
+        ' Buttons are not updated during the animation
+        If ChkPlayAnimation.Checked = False Then
+            MdlZTStudioUI.UpdatePreview(True, True)
+        End If
 
     End Sub
 
@@ -1284,21 +1053,20 @@ Public Class FrmMain
             Exit Sub
         End If
 
+        ' Suspend checking, user is most likely still busy changing this value
         If TstOffsetX.Text = "" Then
-            ' Suspend checking, user is most likely still busy changing this value
-            Exit Sub
-        ElseIf IsNumeric(TstOffsetX.Text) = False Then
-            MdlZTStudio.HandledError(Me.GetType().FullName, "TstOffsetX_TextChanged", "Offset should be a numerical value between -32767 and 32767")
-            Exit Sub
-        ElseIf CInt(TstOffsetX.Text) < -32767 Or CInt(TstOffsetX.Text) > 32767 Then
-            MdlZTStudio.HandledError(Me.GetType().FullName, "TstOffsetX_TextChanged", "Offset should be a numerical value between -32767 and 32767")
             Exit Sub
         End If
 
+        Dim IntOffset As Integer
+        If Integer.TryParse(TstOffsetX.Text, IntOffset) = False OrElse MdlFormat.IsValidOffset(IntOffset) = False Then
+            MdlZTStudio.HandledError(Me.GetType().FullName, "TstOffsetX_KeyDown", "Offset should be a numerical value between " & Short.MinValue & " and " & Short.MaxValue & ".")
+            Exit Sub
+        End If
 
         ' UpdateOffsets() takes changes, not final coordinates
         ' Get the difference
-        Dim IntDifference = CInt(TstOffsetX.Text) - EditorFrame.OffsetX
+        Dim IntDifference As Integer = IntOffset - EditorFrame.OffsetX
 
         EditorFrame.UpdateOffsets(New Point(IntDifference, 0))
 
@@ -1319,21 +1087,20 @@ Public Class FrmMain
             Exit Sub
         End If
 
+        ' Suspend checking, user is most likely still busy changing this value
         If TstOffsetY.Text = "" Then
-            ' Suspend checking, user is most likely still busy changing this value
-            Exit Sub
-        ElseIf IsNumeric(TstOffsetY.Text) = False Then
-            MdlZTStudio.HandledError(Me.GetType().FullName, "TstOffsetY_TextChanged", "Offset should be a numerical value between -32767 and 32767")
-            Exit Sub
-        ElseIf CInt(TstOffsetY.Text) < -32767 Or CInt(TstOffsetY.Text) > 32767 Then
-            MdlZTStudio.HandledError(Me.GetType().FullName, "TstOffsetY_TextChanged", "Offset should be a numerical value between -32767 and 32767")
             Exit Sub
         End If
 
+        Dim IntOffset As Integer
+        If Integer.TryParse(TstOffsetY.Text, IntOffset) = False OrElse MdlFormat.IsValidOffset(IntOffset) = False Then
+            MdlZTStudio.HandledError(Me.GetType().FullName, "TstOffsetY_KeyDown", "Offset should be a numerical value between " & Short.MinValue & " and " & Short.MaxValue & ".")
+            Exit Sub
+        End If
 
         ' UpdateOffsets() takes changes, not final coordinates
         ' Get the difference
-        Dim IntDifference = CInt(TstOffsetY.Text) - EditorFrame.OffsetY
+        Dim IntDifference As Integer = IntOffset - EditorFrame.OffsetY
 
         EditorFrame.UpdateOffsets(New Point(0, IntDifference))
 
@@ -1382,29 +1149,22 @@ Public Class FrmMain
         End If
 
 
+        ' User is just changing value, don't be too strict on empty values.
         If TstZT1_AnimSpeed.Text = "" Then
-            ' User is just changing value, don't be too strict on empty values.
             Exit Sub
-
-        ElseIf IsNumeric(TstZT1_AnimSpeed.Text) = False Then
-
-            ' Not numeric = invalid
-            MdlZTStudio.HandledError(Me.GetType().FullName, "TstZT1_AnimSpeed_TextChanged", "The animation speed should be a number of milliseconds.")
-            Exit Sub
-
-        ElseIf CInt(TstZT1_AnimSpeed.Text) < 1 Or (CInt(TstZT1_AnimSpeed.Text) > 1000) Then
-
-            ' Not in a valid range. Theoretically, the interval could be much higher.
-            ' In practical ways, it should never be.
-            MdlZTStudio.HandledError(Me.GetType().FullName, "TstZT1_AnimSpeed_TextChanged", "Invalid value for animation speed. Expecting a value between 1 and 1000 milliseconds.")
-            Exit Sub
-
         End If
 
+        ' Theoretically, the interval could be much higher.
+        ' In practical ways, it should never be.
+        Dim IntSpeed As Integer
+        If Integer.TryParse(TstZT1_AnimSpeed.Text, IntSpeed) = False OrElse IntSpeed < 1 OrElse IntSpeed > 1000 Then
+            MdlZTStudio.HandledError(Me.GetType().FullName, "TstZT1_AnimSpeed_KeyDown", "Invalid value for animation speed. Expecting a value between 1 and 1000 milliseconds.")
+            Exit Sub
+        End If
 
         ' Seems to be okay, numeric and within range.
-        EditorGraphic.AnimationSpeed = CInt(TstZT1_AnimSpeed.Text)
-
+        EditorGraphic.AnimationSpeed = IntSpeed
+        MdlZTStudioUI.UpdateGUI("Animation speed changed")
 
     End Sub
 
@@ -1448,7 +1208,7 @@ Public Class FrmMain
     Private Sub FrmMain_FormClosing(sender As Object, e As FormClosingEventArgs) Handles Me.FormClosing
 
         ' Due to new implementations, some processes might still be running
-        End
+        Environment.Exit(0)
 
     End Sub
 

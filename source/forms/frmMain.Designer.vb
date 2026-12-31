@@ -123,7 +123,7 @@ Partial Class FrmMain
         'PicBox
         '
         Me.PicBox.BackColor = System.Drawing.SystemColors.ActiveCaption
-        Me.PicBox.Dock = System.Windows.Forms.DockStyle.Top
+        Me.PicBox.Dock = System.Windows.Forms.DockStyle.Fill
         Me.PicBox.Location = New System.Drawing.Point(0, 117)
         Me.PicBox.Name = "PicBox"
         Me.PicBox.Size = New System.Drawing.Size(808, 512)
@@ -234,7 +234,7 @@ Partial Class FrmMain
         Me.Panel1.Controls.Add(Me.GBOtherViews)
         Me.Panel1.Controls.Add(Me.GBColors)
         Me.Panel1.Controls.Add(Me.SsBar)
-        Me.Panel1.Dock = System.Windows.Forms.DockStyle.Fill
+        Me.Panel1.Dock = System.Windows.Forms.DockStyle.Bottom
         Me.Panel1.Font = New System.Drawing.Font("Segoe UI", 8.25!, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, CType(0, Byte))
         Me.Panel1.Location = New System.Drawing.Point(0, 629)
         Me.Panel1.Name = "Panel1"
@@ -809,8 +809,8 @@ Partial Class FrmMain
         Me.AutoScaleDimensions = New System.Drawing.SizeF(6.0!, 13.0!)
         Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font
         Me.ClientSize = New System.Drawing.Size(1008, 780)
-        Me.Controls.Add(Me.Panel1)
         Me.Controls.Add(Me.PicBox)
+        Me.Controls.Add(Me.Panel1)
         Me.Controls.Add(Me.DgvPaletteMain)
         Me.Controls.Add(Me.TsTools)
         Me.Controls.Add(Me.TsFrame)

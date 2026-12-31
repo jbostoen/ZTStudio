@@ -59,6 +59,15 @@ Partial Class FrmSettings
         Me.TCSettings = New System.Windows.Forms.TabControl()
         Me.LblHelp = New System.Windows.Forms.Label()
         Me.LblHelpTopic = New System.Windows.Forms.Label()
+        Me.ChkPNGIndexed = New System.Windows.Forms.CheckBox()
+        Me.ChkPNGWriteInfo = New System.Windows.Forms.CheckBox()
+        Me.ChkKeepSharedPalette = New System.Windows.Forms.CheckBox()
+        Me.ChkAutoReload = New System.Windows.Forms.CheckBox()
+        Me.LblReservedColors = New System.Windows.Forms.Label()
+        Me.NumReservedColors = New System.Windows.Forms.NumericUpDown()
+        Me.LblLogLevel = New System.Windows.Forms.Label()
+        Me.CboLogLevel = New System.Windows.Forms.ComboBox()
+        CType(Me.NumReservedColors, System.ComponentModel.ISupportInitialize).BeginInit()
         Me.tpPalette.SuspendLayout()
         Me.tpWritePNG.SuspendLayout()
         Me.tpWriteZT1.SuspendLayout()
@@ -70,8 +79,86 @@ Partial Class FrmSettings
         Me.TCSettings.SuspendLayout()
         Me.SuspendLayout()
         '
+        'ChkPNGIndexed
+        '
+        Me.ChkPNGIndexed.AutoSize = True
+        Me.ChkPNGIndexed.Location = New System.Drawing.Point(24, 141)
+        Me.ChkPNGIndexed.Name = "ChkPNGIndexed"
+        Me.ChkPNGIndexed.Size = New System.Drawing.Size(560, 17)
+        Me.ChkPNGIndexed.TabIndex = 60
+        Me.ChkPNGIndexed.Text = "Keep the color palette in the PNG files (indexed PNG). Always transparent."
+        Me.ChkPNGIndexed.UseVisualStyleBackColor = True
+        '
+        'ChkPNGWriteInfo
+        '
+        Me.ChkPNGWriteInfo.AutoSize = True
+        Me.ChkPNGWriteInfo.Location = New System.Drawing.Point(24, 164)
+        Me.ChkPNGWriteInfo.Name = "ChkPNGWriteInfo"
+        Me.ChkPNGWriteInfo.Size = New System.Drawing.Size(560, 17)
+        Me.ChkPNGWriteInfo.TabIndex = 61
+        Me.ChkPNGWriteInfo.Text = "Save the speed, color palette and position of each frame in a .nfo file"
+        Me.ChkPNGWriteInfo.UseVisualStyleBackColor = True
+        '
+        'ChkKeepSharedPalette
+        '
+        Me.ChkKeepSharedPalette.AutoSize = True
+        Me.ChkKeepSharedPalette.Location = New System.Drawing.Point(24, 61)
+        Me.ChkKeepSharedPalette.Name = "ChkKeepSharedPalette"
+        Me.ChkKeepSharedPalette.Size = New System.Drawing.Size(560, 17)
+        Me.ChkKeepSharedPalette.TabIndex = 62
+        Me.ChkKeepSharedPalette.Text = "Keep using a shared color palette when saving a graphic in the main window"
+        Me.ChkKeepSharedPalette.UseVisualStyleBackColor = True
+        '
+        'ChkAutoReload
+        '
+        Me.ChkAutoReload.AutoSize = True
+        Me.ChkAutoReload.Location = New System.Drawing.Point(24, 190)
+        Me.ChkAutoReload.Name = "ChkAutoReload"
+        Me.ChkAutoReload.Size = New System.Drawing.Size(560, 17)
+        Me.ChkAutoReload.TabIndex = 63
+        Me.ChkAutoReload.Text = "Reload the graphic in the main window if another program changes it"
+        Me.ChkAutoReload.UseVisualStyleBackColor = True
+        '
+        'LblReservedColors
+        '
+        Me.LblReservedColors.AutoSize = True
+        Me.LblReservedColors.Location = New System.Drawing.Point(21, 45)
+        Me.LblReservedColors.Name = "LblReservedColors"
+        Me.LblReservedColors.Size = New System.Drawing.Size(400, 13)
+        Me.LblReservedColors.TabIndex = 64
+        Me.LblReservedColors.Text = "Number of replaceable colors to reserve at the end of the palette:"
+        '
+        'NumReservedColors
+        '
+        Me.NumReservedColors.Location = New System.Drawing.Point(24, 61)
+        Me.NumReservedColors.Increment = New Decimal(New Integer() {8, 0, 0, 0})
+        Me.NumReservedColors.Maximum = New Decimal(New Integer() {24, 0, 0, 0})
+        Me.NumReservedColors.Name = "NumReservedColors"
+        Me.NumReservedColors.Size = New System.Drawing.Size(48, 22)
+        Me.NumReservedColors.TabIndex = 65
+        '
+        'LblLogLevel
+        '
+        Me.LblLogLevel.AutoSize = True
+        Me.LblLogLevel.Location = New System.Drawing.Point(24, 186)
+        Me.LblLogLevel.Name = "LblLogLevel"
+        Me.LblLogLevel.Size = New System.Drawing.Size(200, 13)
+        Me.LblLogLevel.TabIndex = 66
+        Me.LblLogLevel.Text = "Log file:"
+        '
+        'CboLogLevel
+        '
+        Me.CboLogLevel.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList
+        Me.CboLogLevel.FormattingEnabled = True
+        Me.CboLogLevel.Location = New System.Drawing.Point(27, 202)
+        Me.CboLogLevel.Name = "CboLogLevel"
+        Me.CboLogLevel.Size = New System.Drawing.Size(200, 21)
+        Me.CboLogLevel.TabIndex = 67
+        '
         'tpPalette
         '
+        Me.tpPalette.Controls.Add(Me.NumReservedColors)
+        Me.tpPalette.Controls.Add(Me.LblReservedColors)
         Me.tpPalette.Controls.Add(Me.ChkPalImportPNGForceAddAll)
         Me.tpPalette.Location = New System.Drawing.Point(4, 22)
         Me.tpPalette.Name = "tpPalette"
@@ -92,6 +179,8 @@ Partial Class FrmSettings
         '
         'tpWritePNG
         '
+        Me.tpWritePNG.Controls.Add(Me.ChkPNGWriteInfo)
+        Me.tpWritePNG.Controls.Add(Me.ChkPNGIndexed)
         Me.tpWritePNG.Controls.Add(Me.ChkPNGTransparentBG)
         Me.tpWritePNG.Controls.Add(Me.LblHowToExportPNG)
         Me.tpWritePNG.Controls.Add(Me.CboPNGExport_Crop)
@@ -134,6 +223,7 @@ Partial Class FrmSettings
         '
         'tpWriteZT1
         '
+        Me.tpWriteZT1.Controls.Add(Me.ChkKeepSharedPalette)
         Me.tpWriteZT1.Controls.Add(Me.ChkExportZT1_Ani)
         Me.tpWriteZT1.Controls.Add(Me.ChkExportZT1_AddZTAFBytes)
         Me.tpWriteZT1.Location = New System.Drawing.Point(4, 22)
@@ -168,6 +258,7 @@ Partial Class FrmSettings
         '
         'tpRenderingFrames
         '
+        Me.tpRenderingFrames.Controls.Add(Me.ChkAutoReload)
         Me.tpRenderingFrames.Controls.Add(Me.ChkPNGRenderBGFrame)
         Me.tpRenderingFrames.Controls.Add(Me.Label3)
         Me.tpRenderingFrames.Controls.Add(Me.numFrameDefaultAnimSpeed)
@@ -205,7 +296,9 @@ Partial Class FrmSettings
         'numFrameDefaultAnimSpeed
         '
         Me.numFrameDefaultAnimSpeed.Location = New System.Drawing.Point(24, 153)
-        Me.numFrameDefaultAnimSpeed.Maximum = New Decimal(New Integer() {255, 0, 0, 0})
+        Me.numFrameDefaultAnimSpeed.Maximum = New Decimal(New Integer() {1000, 0, 0, 0})
+        Me.numFrameDefaultAnimSpeed.Minimum = New Decimal(New Integer() {1, 0, 0, 0})
+        Me.numFrameDefaultAnimSpeed.Value = New Decimal(New Integer() {125, 0, 0, 0})
         Me.numFrameDefaultAnimSpeed.Name = "numFrameDefaultAnimSpeed"
         Me.numFrameDefaultAnimSpeed.Size = New System.Drawing.Size(120, 22)
         Me.numFrameDefaultAnimSpeed.TabIndex = 36
@@ -321,6 +414,8 @@ Partial Class FrmSettings
         '
         'tpFolders
         '
+        Me.tpFolders.Controls.Add(Me.CboLogLevel)
+        Me.tpFolders.Controls.Add(Me.LblLogLevel)
         Me.tpFolders.Controls.Add(Me.BtnBrowsePal16)
         Me.tpFolders.Controls.Add(Me.BtnBrowsePal8)
         Me.tpFolders.Controls.Add(Me.BtnBrowse)
@@ -482,6 +577,7 @@ Partial Class FrmSettings
         Me.tpWriteZT1.PerformLayout()
         Me.tpRenderingFrames.ResumeLayout(False)
         Me.tpRenderingFrames.PerformLayout()
+        CType(Me.NumReservedColors, System.ComponentModel.ISupportInitialize).EndInit()
         CType(Me.numFrameDefaultAnimSpeed, System.ComponentModel.ISupportInitialize).EndInit()
         Me.tpConversions.ResumeLayout(False)
         Me.tpConversions.PerformLayout()
@@ -530,4 +626,12 @@ Partial Class FrmSettings
     Friend WithEvents LblHelp As Label
     Friend WithEvents LblHelpTopic As Label
     Friend WithEvents ChkPNGRenderBGFrame As CheckBox
+    Friend WithEvents ChkPNGIndexed As CheckBox
+    Friend WithEvents ChkPNGWriteInfo As CheckBox
+    Friend WithEvents ChkKeepSharedPalette As CheckBox
+    Friend WithEvents ChkAutoReload As CheckBox
+    Friend WithEvents LblReservedColors As Label
+    Friend WithEvents NumReservedColors As NumericUpDown
+    Friend WithEvents LblLogLevel As Label
+    Friend WithEvents CboLogLevel As ComboBox
 End Class

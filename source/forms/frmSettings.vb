@@ -6,6 +6,11 @@
 Public Class FrmSettings
 
     ''' <summary>
+    ''' Whether all controls show the current settings. Changes before that moment are not made by the user.
+    ''' </summary>
+    Private BlnLoaded As Boolean = False
+
+    ''' <summary>
     ''' Converts a Boolean to a Byte (1 for True, 0 for False), for the Cfg_* settings that are
     ''' stored as Byte rather than Boolean. Replaces the "Checked * -1" idiom (relying on VB's
     ''' legacy True = -1 numeric representation, used inconsistently across this form's checkbox
@@ -26,7 +31,8 @@ Public Class FrmSettings
         ' already applies its change immediately) to disk. Previously followed by MdlConfig.load(),
         ' which re-read the file that was just written - a redundant disk read the original comment
         ' here already flagged as likely unnecessary.
-        MdlConfig.write()
+        MdlConfig.Write()
+        FrmMain.UpdatePaletteMenus()
 
     End Sub
 
@@ -67,16 +73,34 @@ Public Class FrmSettings
         ChkConvert_SharedColorPalette.Checked = (Cfg_convert_sharedPalette = 1)
         ChkConvert_Overwrite.Checked = (Cfg_convert_overwrite = 1)
         NumConvert_PNGStartIndex.Value = Cfg_Convert_StartIndex
+        TxtConvert_fileNameDelimiter.Text = Cfg_Convert_FileNameDelimiter
 
         ' exportOptions PNG
         ChkPNGTransparentBG.Checked = (Cfg_Export_PNG_TransparentBG = 1)
+        ChkPNGIndexed.Checked = (Cfg_Export_PNG_Indexed = 1)
+        ChkPNGWriteInfo.Checked = (Cfg_Export_PNG_WriteInfo = 1)
         ChkPNGRenderBGFrame.Checked = (Cfg_Export_PNG_RenderBGFrame = 1)
 
         ' Graphic
         numFrameDefaultAnimSpeed.Value = Cfg_frame_defaultAnimSpeed
+        ChkAutoReload.Checked = (Cfg_Editor_AutoReload = 1)
+        ChkKeepSharedPalette.Checked = (Cfg_Editor_KeepSharedPalette = 1)
 
         ' Palette
         ChkPalImportPNGForceAddAll.Checked = (Cfg_palette_import_png_force_add_colors = 1)
+        NumReservedColors.Value = Cfg_Palette_ReservedColors
+
+        ' Log. The index is the same as the level.
+        With CboLogLevel.Items
+            .Clear()
+            .Add("Nothing")
+            .Add("Errors")
+            .Add("Errors and information")
+            .Add("Everything (slower)")
+        End With
+        CboLogLevel.SelectedIndex = Cfg_LogLevel
+
+        BlnLoaded = True
 
 
     End Sub
@@ -97,10 +121,13 @@ Public Class FrmSettings
                 "You are looking for something like this:" & vbCrLf & vbCrLf &
                 "[root folder]\animals\dolphin\..." & vbCrLf &
                 "[root folder]\objects\bamboo\..."
-            .ShowDialog()
+
+            If .ShowDialog() <> DialogResult.OK Then
+                Exit Sub
+            End If
 
             txtRootFolder.Text = .SelectedPath
-            Cfg_path_Root = .SelectedPath
+            Cfg_Path_Root = .SelectedPath.TrimEnd("\"c)
 
             ' Update Explorer pane on main window
             MdlZTStudioUI.UpdateExplorerPane()
@@ -123,11 +150,12 @@ Public Class FrmSettings
             .ShowNewFolderButton = True
             .Description = "Select a folder which contains ZT1 Color Palettes (.pal)," & vbCrLf &
                 "with 8 colors: (usually the filenames are blue8.pal etc)"
-            .ShowDialog()
 
-            txtFolderPal8.Text = .SelectedPath
-            IniWrite(System.IO.Path.GetFullPath(Application.StartupPath) & "\settings.ini", "paths", "pal8", .SelectedPath)
-
+            ' The settings and the menu in the main window are updated when this window closes
+            If .ShowDialog() = DialogResult.OK Then
+                txtFolderPal8.Text = .SelectedPath
+                Cfg_Path_ColorPals8 = .SelectedPath
+            End If
 
         End With
 
@@ -146,11 +174,12 @@ Public Class FrmSettings
 
             .ShowNewFolderButton = True
             .Description = "Select a folder which contains ZT1 Color Palettes (.pal)," & vbCrLf & "with 16 colors: (usually the filenames are blue16.pal etc)"
-            .ShowDialog()
 
-            txtFolderPal16.Text = .SelectedPath
-            IniWrite(System.IO.Path.GetFullPath(Application.StartupPath) & "\settings.ini", "paths", "pal16", .SelectedPath)
-
+            ' The settings and the menu in the main window are updated when this window closes
+            If .ShowDialog() = DialogResult.OK Then
+                txtFolderPal16.Text = .SelectedPath
+                Cfg_Path_ColorPals16 = .SelectedPath
+            End If
 
         End With
 
@@ -205,8 +234,6 @@ Public Class FrmSettings
             Exit Sub
         End If
         Cfg_Convert_StartIndex = NumConvert_PNGStartIndex.Value
-
-        Debug.Print("Value changed")
 
     End Sub
 
@@ -291,6 +318,17 @@ Public Class FrmSettings
     ''' <param name="sender">Object</param>
     ''' <param name="e">EventArgs</param>
     Private Sub TxtConvert_fileNameDelimiter_TextChanged(sender As Object, e As EventArgs) Handles TxtConvert_fileNameDelimiter.TextChanged
+        If BlnLoaded = False Then
+            Exit Sub
+        End If
+
+        ' These characters can not be used in a file name
+        If TxtConvert_fileNameDelimiter.Text.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) > -1 Then
+            MdlZTStudio.HandledError(Me.GetType().FullName, "TxtConvert_fileNameDelimiter_TextChanged", "This character can not be used in a file name.")
+            TxtConvert_fileNameDelimiter.Text = Cfg_Convert_FileNameDelimiter
+            Exit Sub
+        End If
+
         Cfg_Convert_FileNameDelimiter = TxtConvert_fileNameDelimiter.Text
     End Sub
 
@@ -374,7 +412,7 @@ Public Class FrmSettings
     ''' <param name="e">EventArgs</param>
     Private Sub LblColorPal8_MouseHover(sender As Object, e As EventArgs) Handles LblColorPal8.MouseHover
 
-        MdlZTStudioUI.ShowToolTip(LblRootFolder, "The folder containing .pal-files which consist of 8 colors.")
+        MdlZTStudioUI.ShowToolTip(LblColorPal8, "The folder containing .pal-files which consist of 8 colors.")
 
     End Sub
 
@@ -385,7 +423,7 @@ Public Class FrmSettings
     ''' <param name="e">EventArgs</param>
     Private Sub LblColorPal16_MouseHover(sender As Object, e As EventArgs) Handles LblColorPal16.MouseHover
 
-        MdlZTStudioUI.ShowToolTip(LblRootFolder, "The folder containing .pal-files which consist of 16 colors.")
+        MdlZTStudioUI.ShowToolTip(LblColorPal16, "The folder containing .pal-files which consist of 16 colors.")
 
     End Sub
 
@@ -546,6 +584,135 @@ Public Class FrmSettings
     Private Sub LblDefaultAnimSpeed_MouseHover(sender As Object, e As EventArgs) Handles LblDefaultAnimSpeed.MouseHover
         MdlZTStudioUI.ShowToolTip(LblDefaultAnimSpeed, "The animation speed (in milliseconds) determines the interval before the next frame is shown.")
 
+    End Sub
+
+    ''' <summary>
+    ''' Handles change of this setting
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">EventArgs</param>
+    Private Sub ChkPNGIndexed_CheckedChanged(sender As Object, e As EventArgs) Handles ChkPNGIndexed.CheckedChanged
+        If BlnLoaded = True Then
+            Cfg_Export_PNG_Indexed = BoolToByte(ChkPNGIndexed.Checked)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Handles change of this setting
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">EventArgs</param>
+    Private Sub ChkPNGWriteInfo_CheckedChanged(sender As Object, e As EventArgs) Handles ChkPNGWriteInfo.CheckedChanged
+        If BlnLoaded = True Then
+            Cfg_Export_PNG_WriteInfo = BoolToByte(ChkPNGWriteInfo.Checked)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Handles change of this setting
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">EventArgs</param>
+    Private Sub ChkKeepSharedPalette_CheckedChanged(sender As Object, e As EventArgs) Handles ChkKeepSharedPalette.CheckedChanged
+        If BlnLoaded = True Then
+            Cfg_Editor_KeepSharedPalette = BoolToByte(ChkKeepSharedPalette.Checked)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Handles change of this setting
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">EventArgs</param>
+    Private Sub ChkAutoReload_CheckedChanged(sender As Object, e As EventArgs) Handles ChkAutoReload.CheckedChanged
+        If BlnLoaded = True Then
+            Cfg_Editor_AutoReload = BoolToByte(ChkAutoReload.Checked)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Handles change of the number of reserved colors
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">EventArgs</param>
+    Private Sub NumReservedColors_ValueChanged(sender As Object, e As EventArgs) Handles NumReservedColors.ValueChanged
+        If BlnLoaded = True Then
+            Cfg_Palette_ReservedColors = CInt(NumReservedColors.Value)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Handles change of the log level
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">EventArgs</param>
+    Private Sub CboLogLevel_SelectedIndexChanged(sender As Object, e As EventArgs) Handles CboLogLevel.SelectedIndexChanged
+        If BlnLoaded = True Then
+            Cfg_LogLevel = CType(CboLogLevel.SelectedIndex, ZTStudioLogLevel)
+        End If
+    End Sub
+
+    ''' <summary>
+    ''' Shows help
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">EventArgs</param>
+    Private Sub ChkPNGIndexed_MouseHover(sender As Object, e As EventArgs) Handles ChkPNGIndexed.MouseHover
+        MdlZTStudioUI.ShowToolTip(ChkPNGIndexed, "The PNG files contain the color palette of the graphic, in the same order." & vbCrLf &
+            "If they are converted to a ZT1 Graphic again, each color keeps its index, also if some colors are identical." & vbCrLf &
+            "Edit these files with a program which keeps the color palette.")
+    End Sub
+
+    ''' <summary>
+    ''' Shows help
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">EventArgs</param>
+    Private Sub ChkPNGWriteInfo_MouseHover(sender As Object, e As EventArgs) Handles ChkPNGWriteInfo.MouseHover
+        MdlZTStudioUI.ShowToolTip(ChkPNGWriteInfo, "PNG files can not contain the animation speed, the shared color palette and the position of each frame." & vbCrLf &
+            "With this option, they are stored in a text file next to the PNG files. They are restored when converting to a ZT1 Graphic.")
+    End Sub
+
+    ''' <summary>
+    ''' Shows help
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">EventArgs</param>
+    Private Sub ChkKeepSharedPalette_MouseHover(sender As Object, e As EventArgs) Handles ChkKeepSharedPalette.MouseHover
+        MdlZTStudioUI.ShowToolTip(ChkKeepSharedPalette, "If the color palette has a different name than the graphic, it's probably used by other graphics too." & vbCrLf &
+            "By default, saving creates a separate color palette, so other graphics never change." & vbCrLf &
+            "With this option, the shared color palette is kept. New colors are added to it. If existing colors changed, a separate one is still created.")
+    End Sub
+
+    ''' <summary>
+    ''' Shows help
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">EventArgs</param>
+    Private Sub ChkAutoReload_MouseHover(sender As Object, e As EventArgs) Handles ChkAutoReload.MouseHover
+        MdlZTStudioUI.ShowToolTip(ChkAutoReload, "Useful if a graphic is created by another program or by a script." & vbCrLf &
+            "If there are unsaved changes, a question is shown first.")
+    End Sub
+
+    ''' <summary>
+    ''' Shows help
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">EventArgs</param>
+    Private Sub LblReservedColors_MouseHover(sender As Object, e As EventArgs) Handles LblReservedColors.MouseHover
+        MdlZTStudioUI.ShowToolTip(LblReservedColors, "In the game, the player can replace the last colors of the palette of some buildings: 8 (248-255) and/or 16 (232-247)." & vbCrLf &
+            "Reserved colors are never used for new colors of imported PNG files, unless it's exactly the same color." & vbCrLf &
+            "Use 0 if this graphic has no replaceable colors.")
+    End Sub
+
+    ''' <summary>
+    ''' Shows help
+    ''' </summary>
+    ''' <param name="sender">Object</param>
+    ''' <param name="e">EventArgs</param>
+    Private Sub LblLogLevel_MouseHover(sender As Object, e As EventArgs) Handles LblLogLevel.MouseHover
+        MdlZTStudioUI.ShowToolTip(LblLogLevel, "Determines how much is written to ZTStudio.log." & vbCrLf &
+            "Use 'Everything' only to find the cause of a problem.")
     End Sub
 
 End Class

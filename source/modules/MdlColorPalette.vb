@@ -13,21 +13,38 @@ Module MdlColorPalette
     ''' <param name="IntIndex">Index of color to be replaced</param>
     Sub ReplaceColor(IntIndex As Integer)
 
-        With FrmMain.DlgColor
-            .Color = FrmMain.DgvPaletteMain.Rows(IntIndex).DefaultCellStyle.BackColor
+        If PickColor(FrmMain.DgvPaletteMain.Rows(IntIndex).DefaultCellStyle.BackColor) = False Then
+            Exit Sub
+        End If
 
+        EditorGraphic.ColorPalette.ReplaceColorAt(IntIndex, FrmMain.DlgColor.Color)
+        UpdateMainWindow()
+
+    End Sub
+
+    ''' <summary>
+    ''' Lets the user pick a color. It's available in FrmMain.DlgColor.
+    ''' </summary>
+    ''' <param name="ObjColor">Color to start from</param>
+    ''' <returns>Boolean. False if the user cancelled.</returns>
+    Private Function PickColor(ObjColor As System.Drawing.Color) As Boolean
+
+        With FrmMain.DlgColor
+            .Color = ObjColor
             .AllowFullOpen = True
             .FullOpen = True
             .SolidColorOnly = True
-            .ShowDialog()
-
+            Return .ShowDialog() = DialogResult.OK
         End With
 
-        EditorGraphic.ColorPalette.ReplaceColorAt(IntIndex, FrmMain.DlgColor.Color)
+    End Function
 
-        'Update entire palette (easy)
+    ''' <summary>
+    ''' Shows the changed colors in the main window: both the color palette and the preview.
+    ''' </summary>
+    Public Sub UpdateMainWindow()
         EditorGraphic.ColorPalette.FillPaletteGrid(FrmMain.DgvPaletteMain)
-
+        MdlZTStudioUI.UpdatePreview(True, True)
     End Sub
 
     ''' <summary>
@@ -38,12 +55,9 @@ Module MdlColorPalette
     ''' <param name="IntIndexDest">Wanted index</param>
     Sub MoveColor(IntIndexNow As Integer, IntIndexDest As Integer)
 
-        ' MoveColorTo() handles the cache invalidation and the per-frame CoreImageHex regeneration
-        ' (color indexes have changed) internally - see issue #61.
+        ' MoveColorTo() also updates the color indexes in each frame - see issue #61.
         EditorGraphic.ColorPalette.MoveColorTo(IntIndexNow, IntIndexDest)
-
-        ' Refresh
-        EditorGraphic.ColorPalette.FillPaletteGrid(FrmMain.DgvPaletteMain)
+        UpdateMainWindow()
 
     End Sub
 
@@ -54,34 +68,42 @@ Module MdlColorPalette
     ''' <param name="IntIndexNow">Index</param>
     Sub AddColor(IntIndexNow As Integer)
 
-        If EditorGraphic.ColorPalette.Colors.Count = ClsPalette.IntMaxPaletteColors Then
+        If EditorGraphic.ColorPalette.Colors.Count >= ClsPalette.IntMaxPaletteColors Then
             MdlZTStudio.HandledError("MdlColorPalette", "AddColor", "You can't add any more colors to this palette." & vbCrLf & "The maximum of 255 (+1 transparent) colors has been reached.")
+            Exit Sub
         End If
 
-        ' Get color
-        Dim ObjColor As System.Drawing.Color = Cfg_Grid_BackGroundColor
+        If PickColor(Cfg_Grid_BackGroundColor) = False Then
+            Exit Sub
+        End If
 
-        With FrmMain.DlgColor
-            .Color = ObjColor
-
-            .AllowFullOpen = True
-            .FullOpen = True
-            .SolidColorOnly = True
-            .ShowDialog()
-
-        End With
-
-        ObjColor = FrmMain.DlgColor.Color
-
-        ' Insert it at the position we want.
-        EditorGraphic.ColorPalette.AddColorAt(IntIndexNow + 1, ObjColor)
-
-        ' Refresh
-        EditorGraphic.ColorPalette.FillPaletteGrid(FrmMain.DgvPaletteMain)
-
+        ' Insert it at the position which was selected.
+        EditorGraphic.ColorPalette.AddColorAt(IntIndexNow + 1, FrmMain.DlgColor.Color)
+        UpdateMainWindow()
 
     End Sub
 
+    ''' <summary>
+    ''' Default index of the first replaceable color in the game
+    ''' </summary>
+    ''' <param name="IntColors">Number of colors, without the transparent one</param>
+    ''' <returns>248 for 8 colors (e.g. the roof of the Restaurant), 232 for 16 colors, otherwise 1</returns>
+    Public Function GetDefaultRecolorIndex(IntColors As Integer) As Integer
+        Select Case IntColors
+            Case 8 : Return 248
+            Case 16 : Return 232
+            Case Else : Return 1
+        End Select
+    End Function
+
+    ''' <summary>
+    ''' Restores the colors in the main window, after previewing replaceable colors
+    ''' </summary>
+    Public Sub RestoreColors()
+        If EditorGraphic.ColorPalette.RestoreColors() = True Then
+            UpdateMainWindow()
+        End If
+    End Sub
 
     ''' <summary>
     ''' Opens a color palette, displays it as a separate window.
@@ -93,7 +115,7 @@ Module MdlColorPalette
 
             If File.Exists(StrFileName) Then
 
-                If Path.GetExtension(StrFileName) <> ".pal" Then
+                If Path.GetExtension(StrFileName).ToLower() <> ".pal" Then
                     MdlZTStudio.HandledError("MdlColorPalette", "LoadPalette", "You did not select a ZT1 Color Palette (.pal file).")
 
                 Else
@@ -102,9 +124,6 @@ Module MdlColorPalette
                     Dim CpPallete As New ClsPalette(Nothing)
                     Dim FrmColPal As New FrmPal
 
-                    ' Read the .pal file. ReadPal() has no Try/Catch of its own (unlike ClsGraphic.Read()),
-                    ' so a malformed/truncated file that trips something other than its explicit length
-                    ' check would otherwise propagate straight out of this button click.
                     CpPallete.ReadPal(StrFileName)
                     CpPallete.FillPaletteGrid(FrmColPal.DgvPal)
 
@@ -119,7 +138,7 @@ Module MdlColorPalette
             End If
 
         Catch ex As Exception
-            MdlZTStudio.HandledError("MdlColorPalette", "LoadPalette", "Could not open color palette '" & StrFileName & "': " & ex.Message, False, ex, ZTStudioErrorCategory.FileFormat)
+            MdlZTStudio.HandledError("MdlColorPalette", "LoadPalette", "Could not open color palette '" & StrFileName & "'.", False, ex, ZTStudioErrorCategory.FileFormat)
         End Try
 
     End Sub

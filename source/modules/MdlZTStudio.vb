@@ -1,4 +1,6 @@
 ﻿Imports System.IO
+Imports System.Reflection
+Imports System.Runtime.InteropServices
 
 ''' <summary>
 ''' Which kind of ZTStudioException subclass should be raised by HandledError/UnhandledError.
@@ -12,178 +14,45 @@ Public Enum ZTStudioErrorCategory
 End Enum
 
 ''' <summary>
-''' Handles various tasks related to the program
+''' How much is written to the log file. Each level includes the previous ones.
+''' </summary>
+Public Enum ZTStudioLogLevel
+    None = 0
+    Errors = 1
+    Information = 2
+    Trace = 3
+End Enum
+
+''' <summary>
+''' Handles various tasks related to the program: errors, messages, logging
 ''' </summary>
 Module MdlZTStudio
 
+    <DllImport("kernel32", SetLastError:=True)>
+    Private Function AttachConsole(IntProcessId As Integer) As Boolean
+    End Function
 
     ''' <summary>
-    ''' Loads settings
-    ''' Processes command line parameters
+    ''' Maximum size of the log file (in bytes). Once it's larger, a new one is started. One older log file is kept.
     ''' </summary>
-    Sub StartUp()
+    Private Const IntMaxLogFileSize As Integer = 5 * 1024 * 1024
 
-        Try
+    Private StrLogFilePath_Cache As String = vbNullString
 
-            ' Load the initial config.
-            ' settings.cfg contains the default values.
-            ' Some parameters can be overwritten by the command line parameters; but they are not stored permanently.
-            MdlConfig.Load()
+    ''' <summary>
+    ''' Guards writes to the log file. Batch operations run on background threads, so more than one entry may be
+    ''' written at the same time.
+    ''' </summary>
+    Private ReadOnly ObjLogFileLock As New Object()
 
-            ' Configure parameters.
-        Dim StrArgAction = vbNullString
-        Dim StrArgActionValue = vbNullString
-        Dim argK As String
-        Dim argV As String
-
-        For Each arg As String In Environment.GetCommandLineArgs()
-
-            Debug.Print(arg)
-
-            ' Arguments are specified as:  ZTStudio.exe /arg1:<val1> /argN:<valN>
-            ' Expecting valid arguments.
-            argK = Strings.Split(arg.ToLower & ":", ":")(0)
-            argV = Strings.Replace(arg, argK & ":", "", , , CompareMethod.Text)
-
-            ' set arguments etc
-            Select Case argK
-
-                ' These are actual settings.
-                ' If specified; they take priority over the values defined in settings.cfg
-
-                ' Preview
-                Case "/preview.bgcolor" : Cfg_grid_BackGroundColor = System.Drawing.Color.FromArgb(CInt(argV))
-                Case "/preview.fgcolor" : Cfg_grid_ForeGroundColor = System.Drawing.Color.FromArgb(CInt(argV))
-                Case "/preview.zoom" : Cfg_grid_zoom = CInt(argV)
-                Case "/preview.footprintX" : Cfg_grid_footPrintX = CByte(argV)
-                Case "/preview.footprinty" : Cfg_grid_footPrintY = CByte(argV)
-
-                    ' Paths
-                Case "/paths.root" : Cfg_path_Root = argV
-                    ' ignore recent paths
-
-
-                    ' Export options
-                Case "/exportoptions.pngcrop" : Cfg_export_PNG_CanvasSize = CByte(argV)
-                Case "/exportoptions.pngrenderextraframe" : Cfg_export_PNG_RenderBGFrame = (CByte(argV) = 1)
-                Case "/exportoptions.pngrenderextragraphic" : Cfg_export_PNG_RenderBGZT1 = (CByte(argV) = 1) ' this would require to supply the BG graphic. To implement.
-                Case "/exportoptions.pngrendertransparentbg" : Cfg_export_PNG_TransparentBG = (CByte(argV) = 1)
-
-                Case "/exportoptions.zt1alwaysaddztafbytes" : Cfg_export_ZT1_AlwaysAddZTAFBytes = (CByte(argV) = 1)
-                Case "/exportoptions.zt1ani" : Cfg_export_ZT1_Ani = (CByte(argV) = 1)
-
-                    ' Conversion options
-                Case "/conversionoptions.deleteoriginal" : Cfg_convert_deleteOriginal = (CByte(argV) = 1)
-                Case "/conversionoptions.filenamedelimiter" : Cfg_convert_deleteOriginal = argV
-                Case "/conversionoptions.overwrite" : Cfg_convert_overwrite = (CByte(argV) = 1)
-                Case "/conversionoptions.pngfilesindex" : Cfg_convert_startIndex = CByte(argV)
-                Case "/conversionoptions.sharedpalette" : Cfg_convert_sharedPalette = (CByte(argV) = 1)
-
-                    ' Editing options
-                Case "/editing.animationspeed" : Cfg_frame_defaultAnimSpeed = CInt(argV)
-                Case "/editing.individualrotationfix" : Cfg_editor_rotFix_individualFrame = (CByte(argV) = 1)
-
-                    ' Not remembered but can be supplied:  
-                Case "/extra.colorquantization" : Cfg_palette_quantization = CByte(argV)
-
-                    ' These are actions. 
-                    ' An action can be an automated process doing lots of stuff (e.g. convertfolder)
-                Case "/action.convertfolder.topng"
-                    StrArgAction = "convertfolder.topng"
-                    StrArgActionValue = argV
-                Case "/action.convertfolder.tozt1"
-                    StrArgAction = "convertfolder.tozt1"
-                    StrArgActionValue = argV
-                Case "/action.convertfile.topng"
-                    StrArgAction = "convertfile.topng"
-                    StrArgActionValue = argV
-                Case "/action.convertfile.tozt1"
-                    StrArgAction = "convertfile.tozt1"
-                    StrArgActionValue = argV
-
-
-                Case "/action.listhashes"
-                    StrArgAction = "listhashes"
-                    StrArgActionValue = argV
-
-                Case "/action.saveconfig"
-                    StrArgAction = "saveconfig"
-                    StrArgActionValue = argV
-
-            End Select
-            ' Parameters?
-
-
-            ' Process action
-
-
-        Next
-
-        ' See which action was specified and only do the conversion now.
-        ' Users could assume the order of parameters doesn't matter, for instance:
-        ' ZTStudio.exe /convertFolder:<path> /ZTAF:1 -> would have been converted already while not respecting this configuration option. 
-        ' ZTStudio.exe /ZTAF:1 /convertFolder:<path> -> would correctly apply the configuration option.
-        ' Assume users are unaware and make it easy for them not to get frustrated, so only convert at the en:
-
-        Select Case StrArgAction
-
-            Case "convertfile.topng"
-                ' Do conversion.
-                ' Then exit.
-                MdlTasks.ConvertFileZT1ToPNG(StrArgActionValue)
-                Application.DoEvents()
-                End
-
-            Case "convertfile.tozt1"
-                ' Do conversion.
-                ' Then exit.
-                MdlTasks.ConvertFilePNGToZT1(StrArgActionValue)
-                Application.DoEvents()
-                End
-
-            Case "convertfolder.topng"
-                ' Do conversion.
-                ' Then exit.
-                ' There is no UI to keep responsive on this command-line path, so simply block until the batch finishes.
-                MdlTasks.ConvertFolderZT1ToPNG(StrArgActionValue).Wait()
-                Application.DoEvents()
-                End
-
-            Case "convertfolder.tozt1"
-
-                ' Do conversion.
-                ' Then exit.
-                ' There is no UI to keep responsive on this command-line path, so simply block until the batch finishes.
-                MdlTasks.ConvertFolderPNGToZT1(StrArgActionValue).Wait()
-                Application.DoEvents()
-                End
-
-
-            Case "listhashes"
-                MdlTests.GetHashesOfFilesInFolder(StrArgActionValue, StrArgActionValue & "\hashes.cfg")
-                Application.DoEvents()
-                End
-
-            Case "saveconfig"
-                If StrArgActionValue = 1 Then
-                    MdlConfig.Write()
-                    Application.DoEvents()
-                    End
-                End If
-
-            Case Else
-                ' Default.
-                ' Just load.
-
-        End Select
-
-        Catch ex As Exception
-            MdlZTStudio.UnhandledError("MdlZTStudio", "StartUp", ex, True)
-        End Try
-
-    End Sub
-
-
+    ''' <summary>
+    ''' Whether windows can not be shown: ZT Studio runs an action from the command line, or a batch operation is running in the background.
+    ''' </summary>
+    Public ReadOnly Property IsSilent As Boolean
+        Get
+            Return BlnUnattended Or BlnBatchOperationRunning
+        End Get
+    End Property
 
     ''' <summary>
     ''' Constructs the right ZTStudioException subclass for the given category, so callers of
@@ -192,57 +61,156 @@ Module MdlZTStudio
     ''' </summary>
     Private Function CreateException(StrClass As String, StrMethod As String, ObjException As Exception, ObjCategory As ZTStudioErrorCategory) As ZTStudioException
 
+        Dim ObjResult As ZTStudioException
+
         Select Case ObjCategory
             Case ZTStudioErrorCategory.FileFormat
-                Return New ZTStudioFileFormatException(StrClass, StrMethod, ObjException)
+                ObjResult = New ZTStudioFileFormatException(StrClass, StrMethod, ObjException)
             Case ZTStudioErrorCategory.Config
-                Return New ZTStudioConfigException(StrClass, StrMethod, ObjException)
+                ObjResult = New ZTStudioConfigException(StrClass, StrMethod, ObjException)
             Case Else
-                Return New ZTStudioException(StrClass, StrMethod, ObjException)
+                ObjResult = New ZTStudioException(StrClass, StrMethod, ObjException)
         End Select
+
+        ' Already logged, and shown if possible
+        ObjResult.Reported = True
+        Return ObjResult
 
     End Function
 
     ''' <summary>
+    ''' Whether an error was already logged and shown
+    ''' </summary>
+    Private Function IsReported(ObjException As Exception) As Boolean
+
+        Do While IsNothing(ObjException) = False
+            If TypeOf ObjException Is ZTStudioException AndAlso DirectCast(ObjException, ZTStudioException).Reported = True Then
+                Return True
+            End If
+            ObjException = ObjException.InnerException
+        Loop
+
+        Return False
+
+    End Function
+
+    ''' <summary>
+    ''' Whether an error is caused by a file or by input, rather than by a bug in ZT Studio.
+    ''' </summary>
+    Public Function IsExpected(ObjException As Exception) As Boolean
+
+        ObjException = GetCause(ObjException)
+        Return TypeOf ObjException Is IOException OrElse
+            TypeOf ObjException Is InvalidDataException OrElse
+            TypeOf ObjException Is UnauthorizedAccessException OrElse
+            TypeOf ObjException Is InvalidOperationException
+
+    End Function
+
+    ''' <summary>
+    ''' Removes exceptions which only wrap another one, without adding information for users.
+    ''' </summary>
+    Private Function GetCause(ObjException As Exception) As Exception
+
+        Do While IsNothing(ObjException.InnerException) = False AndAlso
+            (TypeOf ObjException Is ZTStudioException OrElse TypeOf ObjException Is AggregateException OrElse TypeOf ObjException Is TargetInvocationException)
+            ObjException = ObjException.InnerException
+        Loop
+
+        Return ObjException
+
+    End Function
+
+    ''' <summary>
+    ''' The message of an error, as it should be shown to users.
+    ''' </summary>
+    Public Function GetReason(ObjException As Exception) As String
+        Return GetCause(ObjException).Message
+    End Function
+
+    ''' <summary>
     ''' To make unexpected errors look more generic, most of them are now handled by this method.
+    ''' The user can choose to continue or to close ZT Studio.
     ''' </summary>
     ''' <param name="StrClass">Class </param>
     ''' <param name="StrMethod">Method</param>
     ''' <param name="ObjException">Exception that occurred</param>
-    ''' <param name="BlnRaiseException">Boolean</param>
+    ''' <param name="BlnRaiseException">Raise the exception again, so the calling method stops too. The error is not shown a second time.</param>
     ''' <param name="ObjCategory">Which ZTStudioException subclass to raise. Defaults to General.</param>
     Sub UnhandledError(StrClass As String, StrMethod As String, ObjException As Exception, BlnRaiseException As Boolean, Optional ObjCategory As ZTStudioErrorCategory = ZTStudioErrorCategory.General)
 
-        MdlZTStudio.Trace(StrClass, StrMethod, "Unexpected error occurred in " & StrClass & "::" & StrMethod & "()")
-        MdlZTStudio.LogError(StrClass, StrMethod, "Unhandled error", ObjException)
+        If IsReported(ObjException) = False Then
 
-        If BlnBatchOperationRunning = True Then
-            ' Running as part of a batch operation (folder conversion/offset fix): do not block
-            ' with a dialog, and do not terminate the whole application over a single file.
-            ' Raise instead, so the batch loop's per-file Try/Catch can log the failure (with
-            ' the filename) and continue with the next file.
-            Throw CreateException(StrClass, StrMethod, ObjException, ObjCategory)
+            MdlZTStudio.LogError(StrClass, StrMethod, "Unexpected error", ObjException)
+
+            If IsSilent = False Then
+                ShowError(StrClass, StrMethod, ObjException)
+            End If
+
         End If
 
-        Dim StrMessage As String = "" &
-            "Sorry, but an unexpected error occurred in " & StrClass & "::" & StrMethod & "()" & vbCrLf &
-            ObjException.Message & vbCrLf & vbCrLf &
-            "------------------------------------" & vbCrLf &
-            "As a precaution, " & Application.ProductName & " will close." & vbCrLf &
-            "If you can repeat this error, feel free to report it at " & Cfg_GitHub_URL & "." & vbCrLf &
-            "Add as many details (steps to reproduce) as possible, include relevant files in your report." & vbCrLf & vbCrLf &
-            "A detailed log entry was written to " & MdlZTStudio.StrLogFilePath & "."
-
-        If MsgBox(StrMessage, MsgBoxStyle.ApplicationModal + MsgBoxStyle.OkOnly + MsgBoxStyle.Critical, "Unexpected error occurred") = MsgBoxResult.Ok Then
-            End
-        End If
-
-        If BlnRaiseException = True Then
+        ' There is nobody who can see a window. The code which started the action or batch will report this error.
+        If BlnRaiseException = True Or IsSilent = True Then
             Throw CreateException(StrClass, StrMethod, ObjException, ObjCategory)
         End If
 
     End Sub
 
+    ''' <summary>
+    ''' Shows an error. Problems with a file only need a message, a bug also needs details.
+    ''' </summary>
+    Private Sub ShowError(StrClass As String, StrMethod As String, ObjException As Exception)
+
+        If IsExpected(ObjException) = True Then
+            MsgBox(GetReason(ObjException), MsgBoxStyle.ApplicationModal + MsgBoxStyle.OkOnly + MsgBoxStyle.Critical, "Error occurred")
+            Exit Sub
+        End If
+
+        Using ObjForm As New FrmError(GetReason(ObjException), GetErrorDetails(StrClass, StrMethod, ObjException))
+            If ObjForm.ShowDialog() = DialogResult.Abort Then
+                Environment.Exit(3)
+            End If
+        End Using
+
+    End Sub
+
+    ''' <summary>
+    ''' All details which are useful in a bug report
+    ''' </summary>
+    Private Function GetErrorDetails(StrClass As String, StrMethod As String, ObjException As Exception) As String
+        Return Application.ProductName & " " & Application.ProductVersion & vbCrLf &
+            Environment.OSVersion.VersionString & ", .NET " & Environment.Version.ToString() & vbCrLf &
+            StrClass & "::" & StrMethod & "()" & vbCrLf & vbCrLf &
+            ObjException.ToString()
+    End Function
+
+    ''' <summary>
+    ''' Last-resort safety net for errors which were not handled anywhere else.
+    ''' </summary>
+    ''' <param name="ObjException">Exception</param>
+    Public Sub ReportException(ObjException As Exception)
+
+        Try
+
+            ' Already shown. The exception was only used to stop the current action.
+            If IsReported(ObjException) = True Then
+                Exit Sub
+            End If
+
+            MdlZTStudio.LogError("MdlZTStudio", "ReportException", "This error was not handled anywhere else", ObjException)
+
+            If BlnUnattended = True Then
+                Environment.Exit(3)
+            End If
+
+            ShowError("MdlZTStudio", "ReportException", ObjException)
+
+        Catch ex As Exception
+            ' As a last-resort handler, this must not itself throw
+            Environment.Exit(3)
+        End Try
+
+    End Sub
 
     ''' <summary>
     ''' To make expected errors look more generic, most of them are now handled by this method. Some parameters are only meant for tracing details.
@@ -255,56 +223,113 @@ Module MdlZTStudio
     ''' <param name="ObjCategory">Which ZTStudioException subclass to raise. Defaults to General.</param>
     Sub HandledError(StrClass As String, StrMethod As String, StrMessage As String, Optional BlnFatal As Boolean = False, Optional ObjException As Exception = Nothing, Optional ObjCategory As ZTStudioErrorCategory = ZTStudioErrorCategory.General)
 
-        ' Tracing info was provided
         If IsNothing(ObjException) = False Then
-            MdlZTStudio.Trace(StrClass, StrMethod, "Expected error occurred in " & StrClass & "::" & StrMethod & "()")
+
+            If IsReported(ObjException) = True Then
+                Exit Sub
+            End If
+
+            ' Mention the cause, unless it's already part of the message
+            Dim StrReason As String = GetReason(ObjException)
+            If StrMessage.Contains(StrReason) = False Then
+                StrMessage = StrMessage & vbCrLf & vbCrLf & StrReason
+            End If
+
         End If
 
         MdlZTStudio.LogError(StrClass, StrMethod, StrMessage, ObjException)
 
-        If BlnBatchOperationRunning = True Then
-            ' Running as part of a batch operation (folder conversion/offset fix): the failure was
-            ' already logged above. Skip the blocking dialog (it would stall an unattended batch)
-            ' and skip the fatal End (it would abort the whole batch over a single file). Raise
-            ' instead, so the batch loop's per-file Try/Catch can record the failure and continue.
-            Throw CreateException(StrClass, StrMethod, If(ObjException, New Exception(StrMessage)), ObjCategory)
+        If IsSilent = True Then
+            ' There is nobody who can see a window. Raise instead, so the code which started the action or batch can
+            ' report the failure and continue with the next file.
+            Throw CreateException(StrClass, StrMethod, New InvalidOperationException(StrMessage, ObjException), ObjCategory)
         End If
-
-        Dim StrDisplayMessage As String = StrMessage
 
         If BlnFatal = True Then
-            StrDisplayMessage = StrDisplayMessage & vbCrLf & vbCrLf & "Since this error may lead to other issues, " & Application.ProductName & " will now close completely."
+            StrMessage = StrMessage & vbCrLf & vbCrLf & "Since this error may lead to other issues, " & Application.ProductName & " will now close completely."
         End If
 
-        If MsgBox(StrDisplayMessage, MsgBoxStyle.ApplicationModal + MsgBoxStyle.OkOnly + MsgBoxStyle.Critical, "Error occurred") = MsgBoxResult.Ok Then
-            If BlnFatal = True Then
-                End
-            End If
+        MsgBox(StrMessage, MsgBoxStyle.ApplicationModal + MsgBoxStyle.OkOnly + MsgBoxStyle.Critical, "Error occurred")
+
+        If BlnFatal = True Then
+            Environment.Exit(3)
         End If
 
     End Sub
 
 
     ''' <summary>
-    ''' Full path to the error log file, alongside the executable.
+    ''' Full path to the log file, alongside the executable. If it's not possible to write there (Program Files), it's in the user's local application data.
     ''' </summary>
     ReadOnly Property StrLogFilePath As String
         Get
-            Return Path.Combine(Application.StartupPath, "ZTStudio_errors.log")
+
+            If StrLogFilePath_Cache = vbNullString Then
+
+                Dim StrFileName As String = Path.Combine(Application.StartupPath, "ZTStudio.log")
+                Try
+                    Using File.Open(StrFileName, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)
+                    End Using
+                Catch ex As Exception
+                    Dim StrFolder As String = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZT Studio")
+                    Directory.CreateDirectory(StrFolder)
+                    StrFileName = Path.Combine(StrFolder, "ZTStudio.log")
+                End Try
+                StrLogFilePath_Cache = StrFileName
+
+            End If
+
+            Return StrLogFilePath_Cache
+
         End Get
     End Property
 
     ''' <summary>
-    ''' Guards writes to the error log file. Batch operations run on a background thread (Task.Run),
-    ''' so it is possible for a batch's per-file failures and a foreground error to call LogError at
-    ''' the same time; without this, two concurrent File.AppendAllText calls could interleave and
-    ''' produce a garbled log entry.
+    ''' Use a different log file
     ''' </summary>
-    Private ReadOnly ObjLogFileLock As New Object()
+    ''' <param name="StrFileName">File name</param>
+    Public Sub SetLogFile(StrFileName As String)
+        StrLogFilePath_Cache = Path.GetFullPath(StrFileName)
+    End Sub
 
     ''' <summary>
-    ''' Appends a structured entry to the error log file. Failures while logging are swallowed;
+    ''' Writes an entry to the log file, if the log level in the settings includes it. Failures while logging are ignored;
     ''' logging must never be a source of crashes itself.
+    ''' </summary>
+    ''' <param name="ObjLevel">Level of this entry</param>
+    ''' <param name="StrClass">Class</param>
+    ''' <param name="StrMethod">Method</param>
+    ''' <param name="StrMessage">Message</param>
+    Public Sub Log(ObjLevel As ZTStudioLogLevel, StrClass As String, StrMethod As String, StrMessage As String)
+
+        If ObjLevel > Cfg_LogLevel Then
+            Exit Sub
+        End If
+
+        Dim StrEntry As String = Now.ToString("yyyy-MM-dd HH:mm:ss.fff") & " [" & ObjLevel.ToString() & "] " & StrClass & "::" & StrMethod & "(): " & StrMessage & vbCrLf
+
+        Try
+
+            SyncLock ObjLogFileLock
+
+                Dim ObjFile As New FileInfo(MdlZTStudio.StrLogFilePath)
+                If ObjFile.Exists = True AndAlso ObjFile.Length > IntMaxLogFileSize Then
+                    File.Delete(ObjFile.FullName & ".old")
+                    File.Move(ObjFile.FullName, ObjFile.FullName & ".old")
+                End If
+
+                File.AppendAllText(MdlZTStudio.StrLogFilePath, StrEntry)
+
+            End SyncLock
+
+        Catch ex As Exception
+            Debug.Print("Could not write to the log file: " & ex.Message)
+        End Try
+
+    End Sub
+
+    ''' <summary>
+    ''' Writes an error to the log file
     ''' </summary>
     ''' <param name="StrClass">Class</param>
     ''' <param name="StrMethod">Method</param>
@@ -312,31 +337,10 @@ Module MdlZTStudio
     ''' <param name="ObjException">Exception that occurred, if any. Defaults to Nothing.</param>
     Sub LogError(StrClass As String, StrMethod As String, StrMessage As String, Optional ObjException As Exception = Nothing)
 
-        Try
-
-            Dim StrEntry As String = "" &
-                "----------------------------------------" & vbCrLf &
-                DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss.fff") & " UTC" & vbCrLf &
-                "Class: " & StrClass & vbCrLf &
-                "Method: " & StrMethod & vbCrLf &
-                "Message: " & StrMessage & vbCrLf
-
-            If IsNothing(ObjException) = False Then
-                StrEntry = StrEntry &
-                    "Exception: " & ObjException.GetType().FullName & ": " & ObjException.Message & vbCrLf &
-                    "StackTrace: " & ObjException.StackTrace & vbCrLf
-            End If
-
-            ' Serialize log writes: LogError can be called concurrently from a background batch
-            ' thread and the UI thread at the same time, and File.AppendAllText alone does not
-            ' guarantee two concurrent callers won't interleave their writes.
-            SyncLock ObjLogFileLock
-                File.AppendAllText(MdlZTStudio.StrLogFilePath, StrEntry)
-            End SyncLock
-
-        Catch
-            ' Logging itself must never crash the application; failures here are intentionally ignored.
-        End Try
+        If IsNothing(ObjException) = False Then
+            StrMessage = StrMessage & vbCrLf & ObjException.ToString()
+        End If
+        Log(ZTStudioLogLevel.Errors, StrClass, StrMethod, StrMessage)
 
     End Sub
 
@@ -347,12 +351,8 @@ Module MdlZTStudio
     ''' <param name="StrMethod">Method</param>
     ''' <param name="StrMessage">Message</param>
     Sub Trace(StrClass As String, StrMethod As String, StrMessage As String)
-        If cfg_trace = 1 Then
-            Debug.Print(Now.ToString("yyyy-MM-dd HH:mm:ss") & ": " & StrClass & "::" & StrMethod & "(): " & StrMessage)
-        End If
-
+        Log(ZTStudioLogLevel.Trace, StrClass, StrMethod, StrMessage)
     End Sub
-
 
     ''' <summary>
     ''' To make information message boxes more generic, most of them are now handled by this method. Some parameters are only meant for tracing details.
@@ -362,8 +362,40 @@ Module MdlZTStudio
     ''' <param name="StrMessage">Message</param>
     Sub InfoBox(StrClass As String, StrMethod As String, StrMessage As String)
 
-        MdlZTStudio.Trace(StrClass, StrMethod, "Information shown by " & StrClass & "::" & StrMethod & "()")
-        MsgBox(StrMessage, MsgBoxStyle.Information + MsgBoxStyle.ApplicationModal + MsgBoxStyle.OkOnly, "ZT Studio")
+        Log(ZTStudioLogLevel.Information, StrClass, StrMethod, StrMessage)
+
+        If IsSilent = False Then
+            MsgBox(StrMessage, MsgBoxStyle.Information + MsgBoxStyle.ApplicationModal + MsgBoxStyle.OkOnly, "ZT Studio")
+        End If
+
+    End Sub
+
+    ''' <summary>
+    ''' Asks a question. The default answer is no.
+    ''' </summary>
+    ''' <param name="StrMessage">Question</param>
+    ''' <param name="StrTitle">Title</param>
+    ''' <returns>Boolean. Always False if there is nobody who can answer.</returns>
+    Public Function Confirm(StrMessage As String, StrTitle As String) As Boolean
+
+        If IsSilent = True Then
+            Return False
+        End If
+
+        Return MsgBox(StrMessage, MsgBoxStyle.YesNo + MsgBoxStyle.Question + MsgBoxStyle.DefaultButton2 + MsgBoxStyle.ApplicationModal, StrTitle) = MsgBoxResult.Yes
+
+    End Function
+
+    ''' <summary>
+    ''' Windows programs have no console. This connects to the one in which ZT Studio was started, if any.
+    ''' </summary>
+    Public Sub UseConsole()
+
+        Const IntParentProcess As Integer = -1
+
+        If Console.IsOutputRedirected = False Then
+            AttachConsole(IntParentProcess)
+        End If
 
     End Sub
 

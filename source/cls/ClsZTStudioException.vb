@@ -1,4 +1,4 @@
-
+﻿
 ''' <summary>
 ''' Common base for every exception ZT Studio raises internally (via MdlZTStudio.HandledError/UnhandledError).
 ''' Callers that only care "did something go wrong somewhere in ZT Studio" can still catch this base type;
@@ -30,6 +30,11 @@ Public Class ZTStudioException
             StrException_Method = value
         End Set
     End Property
+
+    ''' <summary>
+    ''' Whether this error was already logged, and shown if possible. In that case it's only raised to stop the current action.
+    ''' </summary>
+    Public Property Reported As Boolean = False
 
     ''' <summary>
     ''' </summary>

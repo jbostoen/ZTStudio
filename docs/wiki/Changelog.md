@@ -7,6 +7,46 @@ E.g. 1.0.2015.0511 = version 1.0, last updated 11th of May 2015
 
 Version 1.0
 
+# Build 2026.12.31:
+
+* New in the main window: menu **Tools**
+  * All views of a graphic side by side, with the footprint, the area of the .ani file and the mirrored views (#94)
+  * Preview of a graphic in all replaceable colors of the game. The original colors can be restored (#93)
+  * Compare two graphics (#95)
+  * Validate graphics, color palettes and .ani files (#92)
+  * Create and extract .ztd files (#96)
+  * Optimize graphics: automatic background frame and no transparent borders (#4)
+  * Switch to the Marine Mania shadow format and back (#7)
+  * Zoom from 25% to 800%. Use the mouse wheel, drag to move and double click to reset (#72)
+  * Reload the open graphic if another program changes it (#97)
+
+* Command line
+  * Actions never show a window. The result is written to the console and the log, and there are exit codes (#84, #89)
+  * New actions: offsetFix, validate, optimize, shadowFormat, compare, buildZtd, extractZtd and selfTest
+
+* Improvements
+  * Faster reading, writing and batch conversion (#91)
+  * Batch conversions continue after a failed file, can be cancelled and end with a report (#82)
+  * One log file, **ZTStudio.log**, instead of ZTStudio_errors.log and a trace which only existed in debug builds. Unexpected errors no longer close ZT Studio (#90)
+  * PNG export can keep the color palette, and can save the offsets in a .nfo file which is used when converting back (#30)
+  * Files are first written completely and then replaced, so an error does not damage the existing file (#88)
+
+* Fixes
+  * Background frame (_extra.png) was lost when converting PNG files to a ZT1 Graphic (#74)
+  * Colors added during a conversion were not saved to the shared color palette (#75)
+  * Original files were deleted even if their conversion failed (#76)
+  * Cropped PNG files missed a column or row, and black pixels could be lost (#77)
+  * Color quantization often picked a wrong color (#78)
+  * Moving, adding or replacing colors changed graphics (#79)
+  * Damaged graphics and missing color palettes no longer close ZT Studio (#80, #81)
+  * Batch offset fixing could damage graphics (#83)
+  * .ani files: wrong area, and more types of views (#85)
+  * Wrong or missing values in settings.cfg (#86)
+  * Several fixes in the main window (#87)
+
+* Tests
+  * Self test, which can be run on the command line (#20)
+
 # Build 2019.xx.yy:
 
 * Improvements

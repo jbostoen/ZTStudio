@@ -128,8 +128,8 @@ To check:
 * A big-endian ordering places the most significant byte first and the least significant byte last.
 * A little-endian ordering does the opposite.
 * ZT1 uses little-endian for values. For example: 125 (decimal) becomes 7D (hexadecimal). 
-  * If ZT1 reserves 4 bytes to define this value, this would commonly (big-endian) be "7D 00 00 00".
-  * However, it uses little-endian; so reverse: "00 00 00 7D"
+  * If ZT1 reserves 4 bytes to define this value, a big-endian ordering would be "00 00 00 7D".
+  * However, it uses little-endian; so this is stored as "7D 00 00 00".
   
 * ZT1 uses signed integers (indicating + or -). Those values range from -32768 to 32767.
 ![Signed integer](doc/SignedInteger.jpg)
@@ -164,7 +164,7 @@ Technical limitations have been listed, but it's mostly based on theory. They ha
   * Note that all values are stored in bytes in Little Endian format.
     * "In its most common usage, endianness indicates the ordering of bytes within a multi-byte number. A big-endian ordering places the most significant byte first and the least significant byte last, while a little-endian ordering does the opposite."
     * In human language: the bytes in ZT1 Graphics are stored in a reversed way.
-	* Let's say animation speed is set to 125 ms. 125 decimal = 7D hex. In 4 bytes, this would become **7D 00 00 00**. Applying little-endian (**reversing**), this becomes **00 00 00 7D**. 
+	* Let's say animation speed is set to 125 ms. 125 decimal = 7D hex. In 4 bytes, big-endian, this would be **00 00 00 7D**. Applying little-endian (**reversing**), this is stored as **7D 00 00 00**. 
   * Technical limitation (assuming all these bytes are indeed used for animation speed): 2.147.483.647 (2^31 − 1)
 	* Just in case the assumption is wrong, and it's stored in 2 bytes (with the others serving an unknown purpose): 32767 (2^15 − 1)
 	
